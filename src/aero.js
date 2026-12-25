@@ -1,4 +1,4 @@
-/* Aero Paper 物理核心 v0.1
+/* Aero Paper 物理核心 v0.2
    摺紙幾何 → 質量特性 → 片條氣動力 → 6DOF。SI 單位；紙面座標用 mm。
    機體座標：x 向前、y 向上、z 向右。+z 力矩 = 抬頭。 */
 (function (root) {
@@ -30,7 +30,38 @@
     }
     return keep.concat(moved.reverse());
   }
+  /* 摺線 f：a、b 為摺線上兩點，m 為要翻過去那一側的任一點；
+     s 左右對稱、on 只摺第 on 步翻過來的紙（從 0 起算）、k 往背面摺、text 說明 */
+  function applyFold(layers, f, no) {
+    const one = (L, a, b, m) => {
+      let nx = a[1] - b[1], ny = b[0] - a[0]; const n = Math.hypot(nx, ny); if (n < 1) return L; nx /= n; ny /= n;
+      if ((m[0] - a[0]) * nx + (m[1] - a[1]) * ny < 0) { nx = -nx; ny = -ny; }
+      const keep = [], moved = [];
+      for (const l of L) {
+        if (f.on >= 0 && l.mv !== f.on) { keep.push(l); continue; }
+        const p = clip(l.p, a[0], a[1], nx, ny), q = clip(l.p, a[0], a[1], -nx, -ny);
+        if (p.length > 2 && area(p) > 0.5) keep.push({ p, back: l.back, mv: l.mv });
+        if (q.length > 2 && area(q) > 0.5) moved.push({ p: q.map(v => { const e = (v[0] - a[0]) * nx + (v[1] - a[1]) * ny; return [v[0] - 2 * e * nx, v[1] - 2 * e * ny]; }), back: !l.back, mv: no });
+      }
+      moved.reverse(); return f.k ? moved.concat(keep) : keep.concat(moved);
+    };
+    const flip = p => [-p[0], p[1]];
+    let L = one(layers, f.a, f.b, f.m);
+    if (f.s && !(Math.abs(f.a[1] - f.b[1]) < 1e-6)) L = one(L, flip(f.a), flip(f.b), flip(f.m)); // 水平線本身就對稱
+    return L;
+  }
+  const sheet = d => [{ p: [[-d.W / 2, 0], [d.W / 2, 0], [d.W / 2, d.L], [-d.W / 2, d.L]], back: false, mv: -1 }];
+  const topOf = L => { let t = -1e9; for (const l of L) for (const q of l.p) t = Math.max(t, q[1]); return t; };
+  const ext = f => { const dx = f.b[0] - f.a[0], dy = f.b[1] - f.a[1], n = Math.hypot(dx, dy) || 1, k = 600 / n; return [f.a[0] - dx * k, f.a[1] - dy * k, f.b[0] + dx * k, f.b[1] + dy * k]; };
+  function foldLines(f) { const e = ext(f); return f.s && Math.abs(f.a[1] - f.b[1]) > 1e-6 ? [e, [-e[0], e[1], -e[2], e[3]]] : [e]; }
+  function foldText(f) { const mm = p => `(${Math.round(p[0])}, ${Math.round(p[1])})`; return `沿 ${mm(f.a)} 到 ${mm(f.b)} mm 的線${f.k ? '往背面' : '往正面'}摺${f.s && Math.abs(f.a[1] - f.b[1]) > 1e-6 ? '，左右都摺' : ''}${f.on >= 0 ? `，只摺第 ${f.on + 2} 步翻過來的那片紙` : ''}。`; }
+  function foldCustom(d) {
+    let L = sheet(d); const steps = [{ text: `準備 ${d.W} × ${d.L} mm 的紙（${d.gsm} g/m²），對摺壓出中線後攤開。`, layers: L, lines: [[0, 0, 0, d.L]] }];
+    d.folds.forEach((f, i) => { steps.push({ text: f.text || foldText(f), layers: L, lines: foldLines(f), only: f.on }); L = applyFold(L, f, i); });
+    return finish(d, L, topOf(L), steps);
+  }
   function foldAll(d) {
+    if (d.folds) return foldCustom(d);
     let L = [{ p: [[-d.W / 2, 0], [d.W / 2, 0], [d.W / 2, d.L], [-d.W / 2, d.L]], back: false }];
     let top = d.L; const steps = [];
     const big = 400;
@@ -51,6 +82,9 @@
       steps.push({ text: `機頭尖端往下摺 ${d.tip} mm。`, layers: L, lines: [[-big, top - d.tip, big, top - d.tip]] });
       top -= d.tip; L = foldOnce(L, 0, top, 0, 1);
     }
+    return finish(d, L, top, steps);
+  }
+  function finish(d, L, top, steps) {
     const S = half(L);
     steps.push({ text: `沿中線向後對摺，距中線 ${d.body} mm 處把機翼摺平，形成機身。`, layers: L, lines: [[d.body, 0, d.body, top], [-d.body, 0, -d.body, top]] });
     if (d.winglet > 0) steps.push({ text: `翼尖往上摺 ${d.winglet} mm 當小翼。`, layers: L, lines: [[S - d.winglet, 0, S - d.winglet, top], [d.winglet - S, 0, d.winglet - S, top]] });
@@ -103,9 +137,9 @@
     if (d.clip > 0) pts.push([d.clip / 1000, (F.top - 12) / 1000, -d.body / 2000, 0]);
     let m = 0, cm = [0, 0, 0];
     for (const p of pts) { m += p[0]; for (let k = 0; k < 3; k++) cm[k] += p[0] * p[k + 1]; }
-    cm = cm.map(x => x / m); cm[2] = 0;
+    cm = cm.map(x => x / m); if (Math.abs(cm[2]) < 1e-7) cm[2] = 0;
     let Ix = 0, Iy = 0, Iz = 0, Ixy = 0;
-    for (const p of pts) { const x = p[1] - cm[0], y = p[2] - cm[1], z = p[3]; Ix += p[0] * (y * y + z * z); Iy += p[0] * (x * x + z * z); Iz += p[0] * (x * x + y * y); Ixy += p[0] * x * y; }
+    for (const p of pts) { const x = p[1] - cm[0], y = p[2] - cm[1], z = p[3] - cm[2]; Ix += p[0] * (y * y + z * z); Iy += p[0] * (x * x + z * z); Iz += p[0] * (x * x + y * y); Ixy += p[0] * x * y; }
     // 片條
     const strips = [], N = 7, bw = tipU - d.body;
     let Sw = 0, xac = 0, flex = 0, EIroot = 0;
@@ -116,8 +150,9 @@
     };
     for (let i = 0; i < N; i++) {
       const u = d.body + (i + 0.5) * bw / N;
-      for (const s of [-1, 1]) { const c = add('wing', u, bw / N, s); if (c && s > 0) { const ch = (c.hi - c.lo) / 1000, dA = ch * bw / N / 1000; Sw += 2 * dA; xac += 2 * dA * (c.hi / 1000 - 0.25 * ch); if (i === 0) EIroot = E * stiff(F.layers, u, c) * tp ** 3 / 12; } }
+      for (const s of [-1, 1]) { const c = add('wing', u, bw / N, s); if (c) { const ch = (c.hi - c.lo) / 1000, dA = ch * bw / N / 1000; Sw += dA; xac += dA * (c.hi / 1000 - 0.25 * ch); if (i === 0) EIroot = E * stiff(F.layers, u, c) * tp ** 3 / 12; } }
     }
+    if (Sw < 5e-4 || !EIroot) throw new Error('機翼面積太小');
     xac /= Sw;
     const span = 2 * bw / 1000, AR = span * span / Sw * (1 + 1.9 * d.winglet / (2 * bw)), cbar = Sw / span;
     for (let i = 0; i < 3; i++) add('body', (i + 0.5) * d.body / 3, d.body / 3, 1);
@@ -131,7 +166,7 @@
   function setGeom(M, gam) {
     const cg = Math.cos(gam), sg = Math.sin(gam);
     for (const s of M.strips) {
-      const p = place(M.d, M.S, s.side * s.u, 0, gam); s.y = p[1] - M.cm[1]; s.z = p[2]; s.x0 = s.lo / 1000 + s.c - M.cm[0];
+      const p = place(M.d, M.S, s.side * s.u, 0, gam); s.y = p[1] - M.cm[1]; s.z = p[2] - M.cm[2]; s.x0 = s.lo / 1000 + s.c - M.cm[0];
       if (s.kind === 'wing') { s.ny = cg; s.nz = -s.side * sg; }
       else if (s.kind === 'body') { s.ny = 0; s.nz = 1; }
       else { s.ny = -sg; s.nz = -s.side * cg; }
@@ -188,7 +223,7 @@
     const el = L.el * RAD, a0 = 2 * RAD, dt = 1 / 1000, th = (el + a0) / 2, bk = (L.bank || 0) * RAD / 2;
     // 先繞 z 抬頭，再繞機體 x 滾轉
     let q = [Math.cos(th) * Math.cos(bk), Math.cos(th) * Math.sin(bk), Math.sin(th) * Math.sin(bk), Math.sin(th) * Math.cos(bk)];
-    let p = [0, L.h, 0], v = [L.v * Math.cos(el), L.v * Math.sin(el), 0], w = [0, 0, 0], flex = 0, nmax = 0;
+    let p = [0, L.h, 0], v = [L.v * Math.cos(el), L.v * Math.sin(el), 0], w = L.w ? L.w.slice() : [0, 0, 0], flex = 0, nmax = 0;
     const o = { f: [0, 0, 0], t: [0, 0, 0] }, tr = [], [Ix, Iy, Iz, Ixy] = M.I, det = Ix * Iy - Ixy * Ixy, W = M.m * G, tmax = L.tmax || 25;
     let t = 0, i = 0;
     for (; t < tmax; i++) {
@@ -252,6 +287,6 @@
     for (const p of pts) { const i = Math.min(res.tr.length - 1, Math.round(p[0] * 100)); e += (res.tr[i][1] - p[1]) ** 2 + (res.tr[i][2] - p[2]) ** 2; }
     return { v: x[0], el: x[1], cdScale: x[2], elevBias: x[3], rms: Math.sqrt(e / n), res };
   }
-  root.Aero = { PRESETS, clip, foldAll, build, analyse, fly, optimise, fitTrack, place, rot, area, half, G };
+  root.Aero = { PRESETS, clip, applyFold, sheet, topOf, foldLines, foldText, foldAll, build, analyse, fly, optimise, fitTrack, place, rot, area, half, G };
   if (typeof module !== 'undefined') module.exports = root.Aero;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -2,57 +2,66 @@
 const $ = i => document.getElementById(i), RAD = Math.PI / 180, clamp = (x, a, b) => Math.max(a, Math.min(b, x)), f1 = x => x.toFixed(1), f2 = x => x.toFixed(2);
 const css = n => getComputedStyle(document.body).getPropertyValue(n);
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('aeropaper.' + k)) ?? d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('aeropaper.' + k, JSON.stringify(v)); } catch (e) { } } };
-const FOLD = [['roll', '捲頭次數', 0, 9, 1, '次'], ['rollD', '每次捲摺', 10, 25, 1, 'mm'], ['corners', '摺角次數', 0, 2, 1, '次'], ['nose', '鈍頭半寬', 0, 40, 5, 'mm'], ['tip', '鼻尖下摺', 0, 80, 5, 'mm'], ['body', '機身高度', 12, 35, 1, 'mm'], ['winglet', '翼尖小翼', 0, 25, 1, 'mm'], ['gamma', '上反角', 0, 30, 1, '°'], ['elev', '後緣上扳', 0, 20, 0.5, '°'], ['twist', '左右扭轉差', -4, 4, 0.5, '°'], ['clip', '機頭配重', 0, 2, 0.1, 'g']];
+const FOLD = [['roll', '捲頭次數', 0, 9, 1, '次'], ['rollD', '每次捲摺', 10, 25, 1, 'mm'], ['corners', '摺角次數', 0, 2, 1, '次'], ['nose', '鈍頭半寬', 0, 40, 5, 'mm'], ['tip', '鼻尖下摺', 0, 80, 5, 'mm']];
+const WING = [['body', '機身高度', 8, 40, 1, 'mm'], ['winglet', '翼尖小翼', 0, 25, 1, 'mm'], ['gamma', '上反角', 0, 30, 1, '°'], ['elev', '後緣上扳', 0, 20, 0.5, '°'], ['twist', '左右扭轉差', -4, 4, 0.5, '°'], ['clip', '機頭配重', 0, 2, 0.1, 'g']];
 const FLY = [['v', '出手速度', 2, 14, 0.1, 'm/s'], ['el', '發射仰角', -20, 60, 1, '°'], ['bank', '出手滾轉', -45, 45, 1, '°'], ['h', '出手高度', 0.5, 3, 0.1, 'm'], ['wind', '側風', -2, 2, 0.1, 'm/s']];
 const okNum = (o, defs) => defs.every(d => Number.isFinite(o[d[0]]) && o[d[0]] >= d[2] - 1e-9 && o[d[0]] <= d[3] + 1e-9);
-function okDesign(d) { return d && typeof d === 'object' && okNum(d, FOLD) && ((d.W === 210 && d.L === 297) || (d.W === 297 && d.L === 210)) && d.gsm >= 50 && d.gsm <= 150 && (d.cdScale === undefined || (d.cdScale >= 0.3 && d.cdScale <= 5)) && (d.elevBias === undefined || Math.abs(d.elevBias) <= 15); }
-let D = store.get('design', null); if (!okDesign(D)) D = { ...Aero.PRESETS.glider };
+const okPt = p => Array.isArray(p) && p.length === 2 && p.every(x => Number.isFinite(x) && Math.abs(x) <= 800);
+const okFolds = F => Array.isArray(F) && F.length <= 20 && F.every((f, i) => f && okPt(f.a) && okPt(f.b) && okPt(f.m) && Math.hypot(f.a[0] - f.b[0], f.a[1] - f.b[1]) >= 1 && (f.on === undefined || (Number.isInteger(f.on) && f.on >= 0 && f.on < i)));
+const okDesign = d => !!d && typeof d === 'object' && okNum(d, WING) && (d.folds ? okFolds(d.folds) && d.W >= 100 && d.W <= 420 && d.L >= 100 && d.L <= 420 : okNum(d, FOLD) && ((d.W === 210 && d.L === 297) || (d.W === 297 && d.L === 210))) && d.gsm >= 50 && d.gsm <= 150 && (d.cdScale === undefined || (d.cdScale >= 0.3 && d.cdScale <= 5)) && (d.elevBias === undefined || Math.abs(d.elevBias) <= 15);
+// 外來設計只取已知欄位；說明文字不採用，改由程式產生
+const cleanFold = f => ({ a: f.a.map(Number), b: f.b.map(Number), m: f.m.map(Number), ...(f.s ? { s: 1 } : {}), ...(f.k ? { k: 1 } : {}), ...(f.on >= 0 ? { on: f.on } : {}) });
+const cleanD = d => { const o = {}; for (const k of ['W', 'L', 'gsm', 'cdScale', 'elevBias', ...WING.map(x => x[0]), ...(d.folds ? [] : FOLD.map(x => x[0]))]) if (d[k] !== undefined) o[k] = +d[k]; if (d.folds) o.folds = d.folds.map(cleanFold); return o; };
+let D = store.get('design2', null); if (!okDesign(D)) D = { ...Aero.PRESETS.glider };
 let L = store.get('launch', null); if (!L || !okNum(L, FLY)) L = { v: 7, el: 8, bank: 0, h: 1.5, wind: 0 };
 let AR = { dist: 5, along: 3 }, best = store.get('best', {}), undo = [], M, Z, R = null, step = 0, tab = 'fold';
 
 // ---------- 分頁 ----------
 const TABS = [['fold', '摺紙'], ['ana', '分析'], ['fly', '試飛'], ['cmp', '比對'], ['ar', 'AR 連線']];
 $('tabs').innerHTML = TABS.map(t => `<button role="tab" id="t-${t[0]}" aria-controls="p-${t[0]}">${t[1]}</button>`).join('');
-function show(t) { tab = t; for (const [k] of TABS) { $('p-' + k).hidden = k !== t; $('t-' + k).setAttribute('aria-selected', k === t); } $('main').scrollTop = 0; if (t === 'ana') drawAna(); if (t === 'cmp') drawCmp(); if (t === 'fold' && !flying) setCam('look'); }
+function show(t) { tab = t; for (const [k] of TABS) { $('p-' + k).hidden = k !== t; $('t-' + k).setAttribute('aria-selected', k === t); } $('main').scrollTop = 0; if (t === 'ana') drawAna(); if (t === 'cmp') drawCmp(); if (t === 'fold' && (!flying || flying.done)) setCam('look'); }
 TABS.forEach(([k]) => $('t-' + k).onclick = () => show(k));
 
 // ---------- 滑桿 ----------
 function sliders(host, defs, obj, change) {
   $(host).innerHTML = defs.map(d => `<div class="ctl"><label for="i-${d[0]}">${d[1]}</label><input type="range" id="i-${d[0]}" min="${d[2]}" max="${d[3]}" step="${d[4]}"><output id="o-${d[0]}"></output></div>`).join('');
-  defs.forEach(d => { const e = $('i-' + d[0]); let before; e.onpointerdown = e.onkeydown = () => { before = { ...obj() }; }; e.oninput = () => change({ [d[0]]: +e.value }); e.onchange = () => { if (before && host === 'ctl-fold') { undo.push(before); before = null; $('undo').disabled = false; } }; });
+  defs.forEach(d => { const e = $('i-' + d[0]); let before; e.onpointerdown = e.onkeydown = () => { before = { ...obj() }; }; e.oninput = () => change({ [d[0]]: +e.value }); e.onchange = () => { if (before && host !== 'ctl-fly' && host !== 'ctl-ar') { undo.push(before); before = null; $('undo').disabled = false; } }; });
 }
 const syncS = (defs, o) => defs.forEach(d => { $('i-' + d[0]).value = o[d[0]]; $('o-' + d[0]).textContent = (Number.isInteger(d[4]) ? o[d[0]] : f1(o[d[0]])) + ' ' + d[5]; });
 sliders('ctl-fold', FOLD, () => D, p => setDesign({ ...D, ...p }));
+sliders('ctl-wing', WING, () => D, p => setDesign({ ...D, ...p }));
+const syncD = () => { $('ctl-fold').hidden = !!D.folds; if (!D.folds) syncS(FOLD, D); syncS(WING, D); $('gsm').value = D.gsm; $('uncal').hidden = !D.cdScale; };
 sliders('ctl-fly', FLY, () => L, p => { Object.assign(L, p); syncS(FLY, L); store.set('launch', L); });
 const ARC = [['dist', '離路徑距離', 2, 12, 0.5, 'm'], ['along', '離出手點', 0, 12, 0.5, 'm']];
 sliders('ctl-ar', ARC, () => AR, p => { Object.assign(AR, p); syncS(ARC, AR); });
 $('presets').innerHTML = Object.entries(Aero.PRESETS).map(([k, p]) => `<button data-k="${k}">${p.name}</button>`).join('');
-$('presets').onclick = e => { const k = e.target.dataset.k; if (k) { push(); step = 0; setDesign({ ...Aero.PRESETS[k] }); } };
+$('presets').onclick = e => { const k = e.target.dataset.k; if (k) { push(); step = 0; setDesign({ ...Aero.PRESETS[k] }); setMode('preset'); } };
 const push = () => { undo.push({ ...D }); $('undo').disabled = false; };
-$('undo').disabled = true; $('undo').onclick = () => { const d = undo.pop(); if (d) setDesign(d); $('undo').disabled = !undo.length; };
-$('orient').onclick = () => { push(); setDesign({ ...D, W: D.L, L: D.W }); };
+$('undo').disabled = true; $('undo').onclick = () => { const d = undo.pop(); if (d) { setDesign(d); setMode(modeOf(d)); } $('undo').disabled = !undo.length; };
+$('orient').onclick = () => { push(); setDesign({ ...D, W: D.L, L: D.W, ...(D.folds ? { folds: [] } : {}) }); if (D.folds) openEditor(); };
 $('gsm').onchange = e => { push(); setDesign({ ...D, gsm: +e.target.value }); };
 function setDesign(d) {
   try {
-    if (d.L - d.roll * d.rollD - d.tip < 70) throw new Error('紙不夠長，請減少捲頭或鼻尖下摺');
+    if (!d.folds && d.L - d.roll * d.rollD - d.tip < 70) throw new Error('紙不夠長，請減少捲頭或鼻尖下摺');
     const m = Aero.build(d); M = m; D = d; $('folderr').textContent = '';
-  } catch (e) { $('folderr').textContent = '這樣摺不出飛機：' + e.message + '。保留上一個設計。'; syncS(FOLD, D); return; }
-  Z = Aero.analyse(M); store.set('design', D); syncS(FOLD, D); $('gsm').value = D.gsm; $('uncal').hidden = !D.cdScale;
-  document.querySelectorAll('#presets button').forEach(b => b.setAttribute('aria-pressed', Aero.PRESETS[b.dataset.k].name === D.name));
-  drawStep(); stopFlight(); makePlane(); if (tab === 'ana') drawAna();
+  } catch (e) { $('folderr').textContent = '這樣摺不出飛機：' + e.message + '。保留上一個設計。'; syncD(); return false; }
+  Z = Aero.analyse(M); store.set('design2', D); syncD(); marks();
+  drawStep(); stopFlight(); makePlane(); if (tab === 'fold') setCam('look'); if (tab === 'ana') drawAna();
   hud(`${f1(M.m * 1000)} g　翼展 ${f1(M.span * 100)} cm　` + (Z.trim ? `滑翔比 ${f1(Z.trim.LD)}` : Z.sm < 0.01 ? '重心太後，會翻' : '無法配平，會俯衝'));
+  return true;
 }
 const hud = t => { $('hud').textContent = t; };
 
 // ---------- 摺紙步驟圖（同一個幾何引擎畫出） ----------
+const polys = (L, H, only) => L.map(l => `<polygon points="${l.p.map(q => q[0].toFixed(1) + ',' + (H - q[1]).toFixed(1)).join(' ')}" style="fill:${l.back ? '#a9d5f0' : '#ffffff'};stroke:${only >= 0 && l.mv === only ? '#d63a24' : '#10324b'};stroke-width:1.2;stroke-linejoin:round"/>`).join('');
 function drawStep() {
   const S = M.F.steps; step = clamp(step, 0, S.length - 1); const s = S[step];
   $('stepno').textContent = `步驟 ${step + 1} / ${S.length}`; $('steptx').textContent = s.text; $('s-prev').disabled = !step; $('s-next').disabled = step === S.length - 1;
-  const W = D.W, H = D.L, y = v => H - v, pts = p => p.map(q => q[0].toFixed(1) + ',' + y(q[1]).toFixed(1)).join(' ');
+  const W = D.W, H = D.L, y = v => H - v;
   const box = s.layers.reduce((b, l) => { l.p.forEach(q => { b[0] = Math.max(b[0], Math.abs(q[0])); b[1] = Math.max(b[1], q[1]); }); return b; }, [0, 0]);
   $('stepsvg').setAttribute('viewBox', `${-W / 2 - 8} -8 ${W + 16} ${H + 16}`);
   $('stepsvg').innerHTML = `<defs><clipPath id="cp"><rect x="${-box[0]}" y="${y(box[1])}" width="${2 * box[0]}" height="${box[1]}"/></clipPath></defs>` +
-    s.layers.map(l => `<polygon points="${pts(l.p)}" style="fill:${l.back ? '#a9d5f0' : '#ffffff'};stroke:#10324b;stroke-width:1.2;stroke-linejoin:round"/>`).join('') +
+    polys(s.layers, H, s.only) +
     s.lines.map(l => `<line x1="${l[0]}" y1="${y(l[1])}" x2="${l[2]}" y2="${y(l[3])}" clip-path="url(#cp)" style="stroke:#d63a24;stroke-width:3;stroke-dasharray:9 6"/>`).join('');
 }
 $('s-prev').onclick = () => { step--; drawStep(); }; $('s-next').onclick = () => { step++; drawStep(); };
@@ -112,7 +121,7 @@ function makePlane() {
     const parts = wing ? [Aero.clip(pc.p, 0, hinge, 0, 1), Aero.clip(pc.p, 0, hinge, 0, -1)] : [pc.p];
     for (const p of parts) {
       if (p.length < 3) continue;
-      const V = p.map(q => { const u = Math.abs(q[0]) < 1e-6 ? s * 1e-6 : q[0], r = Aero.place(D, M.S, u, q[1], M.gam); let y = r[1] + (wing ? i * 0.00012 : 0), z = r[2] + (wing ? 0 : s * (0.0006 + i * 0.00008)); if (wing && q[1] < hinge) y += (hinge - q[1]) / 1000 * Math.sin((D.elev + s * D.twist) * RAD); return [r[0] - M.cm[0], y - M.cm[1], z]; });
+      const V = p.map(q => { const u = Math.abs(q[0]) < 1e-6 ? s * 1e-6 : q[0], r = Aero.place(D, M.S, u, q[1], M.gam); let y = r[1] + (wing ? i * 0.00012 : 0), z = r[2] + (wing ? 0 : s * (0.0006 + i * 0.00008)); if (wing && q[1] < hinge) y += (hinge - q[1]) / 1000 * Math.sin((D.elev + s * D.twist / 2) * RAD); return [r[0] - M.cm[0], y - M.cm[1], z - M.cm[2]]; });
       for (let k = 1; k + 1 < V.length; k++) for (const w of [V[0], V[k], V[k + 1]]) { pos.push(...w); const c = pc.back ? bl : wh; col.push(c.r, c.g, c.b); }
       V.forEach((a, k) => edge.push(...a, ...V[(k + 1) % V.length]));
     }
@@ -130,9 +139,9 @@ $('gl').onpointerup = $('gl').onpointercancel = () => { drag = null; };
 
 // ---------- 飛行與播放 ----------
 function stopFlight() { flying = null; R = null; if (ren) { trail.visible = false; plane.position.set(0, 1, 0); plane.quaternion.identity(); } dirty = true; }
-function fly(remote) {
-  const m = remote ? Aero.build(remote.d) : M, l = remote ? remote.l : { ...L };
-  if (remote) { M = m; D = remote.d; Z = Aero.analyse(M); syncS(FOLD, D); $('gsm').value = D.gsm; $('uncal').hidden = !D.cdScale; document.querySelectorAll('#presets button').forEach(b => b.setAttribute('aria-pressed', false)); drawStep(); makePlane(); }
+function fly(remote, extra) {
+  const m = remote ? Aero.build(remote.d) : M, l = remote ? remote.l : { ...L, ...extra };
+  if (remote) { M = m; D = remote.d; Z = Aero.analyse(M); syncD(); setMode(modeOf(D)); marks(); step = 0; drawStep(); makePlane(); }
   R = Aero.fly(M, l); R.l = l; flying = { t0: performance.now(), done: false }; if (camMode === 'look') setCam('chase');
   if (ren) { const p = new Float32Array(R.tr.length * 3); R.tr.forEach((r, i) => p.set([r[1], r[2], r[3]], i * 3)); trail.geometry.dispose(); trail.geometry = new THREE.BufferGeometry(); trail.geometry.setAttribute('position', new THREE.BufferAttribute(p, 3)); trail.visible = true; }
   if (!remote) { sendLaunch(l); if (l.wind === 0) { best.d = Math.max(best.d || 0, R.dist); best.t = Math.max(best.t || 0, R.t); if (Math.hypot(R.dist - 8, R.side) < 0.5) best.ring = true; store.set('best', best); } }
@@ -171,45 +180,154 @@ function frame(now) {
   cam.updateProjectionMatrix(); ren.render(scene, cam);
 }
 
-// ---------- 動作感測：甩動出手與 AR 定向 ----------
-const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-let motion = { ok: false, on: false }, ori = null, rec = null, perm = null;
-if (window.claude && claude.use) claude.use('permissions').then(p => { perm = p; }).catch(() => { });
-addEventListener('devicemotion', e => {
-  if (!e.accelerationIncludingGravity || e.accelerationIncludingGravity.x === null) return; motion.ok = true;
-  if (!rec) return; const g = e.accelerationIncludingGravity, a = e.acceleration && e.acceleration.x !== null ? e.acceleration : null; if (!a) return;
-  const s = ios ? -1 : 1, up = [g.x - a.x, g.y - a.y, g.z - a.z].map(x => x * s), n = Math.hypot(...up) || 1; // iOS 的正負號與 Android 相反
-  rec.push({ t: e.timeStamp, a: [a.x * s, a.y * s, a.z * s], up: up.map(x => x / n) });
-});
-addEventListener('deviceorientation', e => { if (e.alpha !== null) ori = e; });
-async function askMotion() { // 回傳 true 表示感測器可用
-  if (motion.ok) return true;
-  try { if (typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission) await DeviceMotionEvent.requestPermission(); } catch (e) { }
-  await new Promise(r => setTimeout(r, 700)); if (motion.ok) return true;
-  try { if (perm && perm.request) await perm.request(['motion']); } catch (e) { }
-  try { if (typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission) await DeviceMotionEvent.requestPermission(); } catch (e) { }
-  await new Promise(r => setTimeout(r, 900)); return motion.ok;
+// ---------- 動作感測 ----------
+const UA = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), android = /Android/.test(UA);
+const inApp = (/\bLine\/|FBAN|FBAV|Instagram|MicroMessenger|Threads|Twitter|; wv\)/.exec(UA) || [])[0];
+const motion = { ok: false, perm: '尚未要求', operm: '尚未要求', n: 0, t0: 0, hz: 0, lin: null, a: [0, 0, 0], up: [0, 0, 1], w: [0, 0, 0] };
+let ori = null, rec = null, grav = null, lastT = 0, fresh = 0;
+/* 統一成 Android／W3C 慣例：x 右、y 手機上緣、z 螢幕朝外；iOS 加速度正負號相反。
+   裝置沒有線性加速度時，用陀螺儀推算重力方向再扣除。 */
+function onMotion(e) {
+  const g = e.accelerationIncludingGravity; if (!g || g.x === null || g.x === undefined) return;
+  const s = ios ? -1 : 1, G3 = [g.x * s, g.y * s, g.z * s], r = e.rotationRate, w = r && r.alpha !== null && r.alpha !== undefined ? [r.alpha * RAD, r.beta * RAD, r.gamma * RAD] : [0, 0, 0];
+  const t = e.timeStamp || performance.now(), dt = lastT ? clamp((t - lastT) / 1000, 0, 0.05) : 0; lastT = t;
+  const l = e.acceleration, lin = !!l && l.x !== null && l.x !== undefined; let a, up;
+  if (lin) { a = [l.x * s, l.y * s, l.z * s]; up = G3.map((x, i) => x - a[i]); }
+  else {
+    if (!grav) grav = G3.slice();
+    const c = [w[1] * grav[2] - w[2] * grav[1], w[2] * grav[0] - w[0] * grav[2], w[0] * grav[1] - w[1] * grav[0]]; grav = grav.map((x, i) => x - c[i] * dt);
+    const k = Math.abs(Math.hypot(...G3) - 9.81) < 0.8 ? 0.04 : 0.001; grav = grav.map((x, i) => x + (G3[i] - x) * k); a = G3.map((x, i) => x - grav[i]); up = grav;
+  }
+  const n = Math.hypot(...up) || 1; up = up.map(x => x / n);
+  Object.assign(motion, { a, up, w, lin, last: performance.now() }); motion.n++;
+  if (!motion.ok) { motion.ok = true; motion.t0 = performance.now(); motion.n = 0; imuState(); }
+  else motion.hz = motion.n / Math.max(0.2, (performance.now() - motion.t0) / 1000);
+  if (rec) rec.push({ t, a, up, w });
 }
-/* 由加速度紀錄求出手條件：沿手機長軸積分取峰值速度，仰角與滾轉取峰值瞬間的重力方向 */
+addEventListener('devicemotion', onMotion);
+addEventListener('deviceorientation', e => { if (e.alpha !== null && e.alpha !== undefined) ori = e; });
+/* iOS 只在「點擊完成」的事件裡接受授權要求，而且必須同步呼叫，前面不能有 await。
+   所以這個函式只能直接從 click 呼叫，不能放在 pointerdown。 */
+function enableMotion() {
+  const ask = E => { try { return typeof E !== 'undefined' && E.requestPermission ? E.requestPermission().catch(e => e.name || 'error') : Promise.resolve(typeof E === 'undefined' ? 'unsupported' : 'not-needed'); } catch (e) { return Promise.resolve(e.name || 'error'); } };
+  const a = ask(window.DeviceMotionEvent), b = ask(window.DeviceOrientationEvent);
+  $('imu-st').textContent = '要求授權中…';
+  return Promise.all([a, b]).then(async ([x, y]) => { motion.perm = x; motion.operm = y; for (let i = 0; i < 15 && !motion.ok; i++) await new Promise(r => setTimeout(r, 100)); imuState(true); return motion.ok; });
+}
+function imuState(tried) {
+  const h = $('imu-help'); $('imu-live').hidden = !motion.ok; $('imu-on').hidden = motion.ok;
+  if (motion.ok) { $('imu-st').textContent = '感測器已啟用'; h.hidden = true; return; }
+  if (!tried) return; const L = [];
+  if (inApp) L.push('你正在其他 App 的內建瀏覽器裡。點選單，選「用 Safari 開啟」或「用 Chrome 開啟」。');
+  if (!window.isSecureContext) L.push('這個網址不是 https，瀏覽器會停用感測器。請改用 https 網址。');
+  if (motion.perm === 'unsupported') L.push('這個瀏覽器沒有動作感測功能。');
+  if (motion.perm === 'denied') L.push('授權被拒絕過，iPhone 會記住這個選擇，不再跳出詢問。完全關閉 Safari（從多工畫面往上滑掉）再開啟本頁，按「啟用」後選「允許」。', '仍然不行：到「設定 → App → Safari → 進階 → 網站資料」刪除 github.io 的資料，再試一次。');
+  if (motion.perm === 'NotAllowedError') L.push('瀏覽器沒有接受這次點擊。請再按一次「啟用動作感測」。');
+  if (motion.perm === 'granted') L.push('已經允許，但沒有收到資料。請重新整理頁面，再按一次啟用。');
+  if (motion.perm === 'not-needed') L.push(android ? '點網址列左邊的圖示，選「權限」或「網站設定」，把「動作感應器」改成允許，然後重新整理。' : '這台裝置沒有送出感測資料，電腦通常沒有感測器。請用手機開啟。');
+  $('imu-st').textContent = '尚未收到感測資料'; h.hidden = false; h.replaceChildren(...(L.length ? L : ['請重新整理頁面，再按一次啟用。']).map(t => { const p = document.createElement('p'); p.textContent = t; return p; }));
+}
+const deg = x => Math.round(x / RAD), pitchOf = u => Math.asin(clamp(u[1], -1, 1)) / RAD, rollOf = u => Math.atan2(-u[0], Math.abs(u[2])) / RAD;
+setInterval(() => {
+  if (tab !== 'fly') return;
+  if (motion.ok) { if (performance.now() - motion.last > 2000) $('imu-st').textContent = '感測資料中斷，請重新整理頁面'; $('imu-live').innerHTML = [['仰角', Math.round(pitchOf(motion.up)) + '°'], ['滾轉', Math.round(rollOf(motion.up)) + '°'], ['前向加速度', f1(motion.a[1]) + ' m/s²'], ['取樣率', Math.round(motion.hz) + ' Hz']].map(n => `<div><b>${n[1]}</b><span>${n[0]}</span></div>`).join(''); }
+  $('imu-diag').textContent = `https：${window.isSecureContext ? '是' : '否'}\n動作授權：${motion.perm}\n方向授權：${motion.operm}\n收到資料：${motion.ok ? '是' : '否'}，${Math.round(motion.hz)} Hz\n線性加速度：${motion.lin === null ? '未知' : motion.lin ? '裝置提供' : '由程式推算'}\n方向資料：${ori ? '有' : '無'}\n內嵌瀏覽器：${inApp || '否'}\n${UA}`;
+}, 200);
+$('imu-on').onclick = () => { enableMotion(); };
+$('diag-copy').onclick = async () => { try { await navigator.clipboard.writeText($('imu-diag').textContent); $('diag-copy').textContent = '已複製'; } catch (e) { $('diag-copy').textContent = '請長按上方文字複製'; } };
+
+/* 揮動紀錄 → 出手條件。按下時視為靜止，分別積分前向水平與垂直速度；
+   取放開前 0.25 秒內的最高速度，仰角用速度方向，滾轉用重力方向。 */
 function swingToLaunch(s) {
-  if (s.length < 5) return null; let v = 0, vm = 0, at = 0;
-  for (let i = 1; i < s.length; i++) { const dt = clamp((s[i].t - s[i - 1].t) / 1000, 0, 0.05); v += (s[i].a[1] + s[i - 1].a[1]) / 2 * dt; if (v < 0) v = 0; if (v > vm) { vm = v; at = i; } }
-  const u = s[at].up; return { v: vm, el: Math.asin(clamp(u[1], -1, 1)) / RAD, bank: Math.atan2(-u[0], Math.abs(u[2])) / RAD };
+  if (s.length < 5) return null; let vh = 0, vz = 0, at = -1, vm = 0; const tr = [[0, 0]], end = s[s.length - 1].t;
+  const comp = q => { const u = q.up, k = Math.hypot(u[0], 1e-9), y = [-u[1] * u[0], 1 - u[1] * u[1], -u[1] * u[2]], n = Math.hypot(...y) || 1; return [(q.a[0] * y[0] + q.a[1] * y[1] + q.a[2] * y[2]) / n, q.a[0] * u[0] + q.a[1] * u[1] + q.a[2] * u[2]]; };
+  let p = comp(s[0]);
+  for (let i = 1; i < s.length; i++) { const dt = clamp((s[i].t - s[i - 1].t) / 1000, 0, 0.05), c = comp(s[i]); vh += (c[0] + p[0]) / 2 * dt; vz += (c[1] + p[1]) / 2 * dt; p = c; const v = Math.hypot(vh, vz); tr.push([(s[i].t - s[0].t) / 1000, vh]); if (vh > 0 && v > vm && end - s[i].t <= 250) { vm = v; at = i; s[i].v = [vh, vz]; } }
+  if (at < 0) return null; const q = s[at];
+  return { v: vm, el: Math.atan2(q.v[1], q.v[0]) / RAD, bank: rollOf(q.up), pitch: pitchOf(q.up), w: [q.w[1], q.w[2], q.w[0]], tr, at: (q.t - s[0].t) / 1000 };
 }
-window.AeroTest = { swingToLaunch };
-const sw = $('swing'), sm = t => { $('swingmsg').textContent = t; };
+window.AeroTest = { swingToLaunch, onMotion, motion };
+function drawSwing(l) { const e = $('imu-chart'); e.removeAttribute('hidden'); const [, W, H] = svgSize('imu-chart'), T = l.tr[l.tr.length - 1][0] || 1, lo = Math.min(0, ...l.tr.map(p => p[1])), hi = Math.max(1, ...l.tr.map(p => p[1])), x = t => 34 + t / T * (W - 50), y = v => 26 + (hi - v) / (hi - lo) * (H - 56); e.innerHTML = `<text x="8" y="16">前向速度 m/s</text><text x="8" y="${y(hi) + 5}">${f1(hi)}</text><line x1="34" x2="${W - 16}" y1="${y(0)}" y2="${y(0)}" style="stroke:var(--mute)"/><polyline points="${l.tr.map(p => x(p[0]).toFixed(1) + ',' + y(p[1]).toFixed(1)).join(' ')}" style="fill:none;stroke:light-dark(#1b6fa8,#7cc0ea);stroke-width:3"/><line x1="${x(l.at)}" x2="${x(l.at)}" y1="24" y2="${H - 28}" style="stroke:var(--red);stroke-width:2"/><text x="${Math.min(x(l.at), W - 20)}" y="${H - 8}" text-anchor="end">出手 ${l.at.toFixed(2)} s</text>`; }
+const sw = $('swing'), sm = t => { $('swingmsg').textContent = t; }; let down = false;
 sw.oncontextmenu = e => e.preventDefault();
-sw.onpointerdown = async e => {
-  e.preventDefault(); sw.setPointerCapture(e.pointerId);
-  if (!motion.ok) { sm('正在要求動作感測權限…'); const ok = await askMotion(); sm(ok ? '感測器就緒。再按住一次，揮出，放開。' : '這裡讀不到動作感測器。請用手機的 Safari 或 Chrome 開啟本頁，或改用上方滑桿。'); return; }
-  rec = []; sm('記錄中…往前揮，出手瞬間放開按鈕。');
-};
-sw.onpointerup = sw.onpointercancel = () => {
+sw.onpointerdown = e => { sw.setPointerCapture(e.pointerId); down = motion.ok; if (!motion.ok) return; rec = []; sm('記錄中…往前揮，出手瞬間放開按鈕。'); };
+sw.onclick = () => { if (!motion.ok && !down) { sm('先要求感測器授權，完成後再按住揮出。'); enableMotion(); } };
+sw.onpointercancel = () => { rec = null; sm('觸控被系統中斷，請再試一次。'); };
+sw.onpointerup = () => {
   if (!rec) return; const l = swingToLaunch(rec); rec = null;
-  if (!l || l.v < 1.2) { sm('揮動太慢，沒有測到出手。再試一次。'); return; }
-  L.v = clamp(Math.round(l.v * 10) / 10, 2, 14); L.el = clamp(Math.round(l.el), -20, 60); L.bank = clamp(Math.round(l.bank), -45, 45); syncS(FLY, L); store.set('launch', L);
-  sm(`測得 ${f1(L.v)} m/s，仰角 ${L.el}°，滾轉 ${L.bank}°。`); fly();
+  if (!l || l.v < 1.2) { sm('沒有測到往前揮的動作。先按住不動，再往手機上緣的方向揮。'); return; }
+  L.v = clamp(Math.round(l.v * 10) / 10, 2, 14); L.el = clamp(Math.round(l.el), -20, 60); L.bank = clamp(Math.round(l.bank), -45, 45); syncS(FLY, L); store.set('launch', L); drawSwing(l);
+  const use = $('imu-rate').checked, w = l.w.map(x => clamp(x, -12, 12));
+  sm(`測得 ${f1(l.v)} m/s，飛行仰角 ${Math.round(l.el)}°，手機仰角 ${Math.round(l.pitch)}°，滾轉 ${Math.round(l.bank)}°，手腕轉速 ${deg(Math.hypot(...l.w))}°/s。` + (l.v > 14 ? '速度超過上限，以 14 m/s 模擬。' : l.v < 2 ? '速度低於下限，以 2 m/s 模擬。' : ''));
+  fly(null, use ? { w } : null);
 };
+
+// ---------- 設計模式：各國摺法與自訂 ----------
+const modeOf = d => d.nid && NATIONS.some(n => n.id === d.nid) ? 'nation' : d.folds ? 'custom' : 'preset';
+let mode = 'preset';
+function setMode(m) { mode = m; document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m)); $('presets').hidden = m !== 'preset'; $('nationbox').hidden = m !== 'nation'; $('editor').hidden = m !== 'custom'; $('to-custom').hidden = m === 'custom'; $('paperlab').hidden = m !== 'custom'; $('orient').hidden = m === 'nation'; if (m === 'custom') openEditor(); marks(); }
+function marks() { document.querySelectorAll('#presets button').forEach(b => b.setAttribute('aria-pressed', !D.folds && Aero.PRESETS[b.dataset.k].name === D.name)); document.querySelectorAll('#nations button').forEach(b => b.setAttribute('aria-pressed', b.dataset.n === D.nid)); const n = NATIONS.find(x => x.id === D.nid), p = $('natinfo'); p.replaceChildren(); if (n) { const a = document.createElement('a'); a.href = n.url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = n.src; p.append(`${n.country}：${n.name}（${n.orig}）。摺法整理自 `, a, `。來源沒寫、由本工具估計或加上的部分：${n.est}。`); } }
+$('nations').innerHTML = NATIONS.map(n => `<button data-n="${n.id}">${n.country}</button>`).join('');
+function pickNation(id) { const n = NATIONS.find(x => x.id === id); push(); step = 0; setDesign({ ...n.d, folds: n.d.folds.map(f => ({ ...f })), nid: id, name: n.name }); setMode('nation'); }
+$('nations').onclick = e => { if (e.target.dataset.n) pickNation(e.target.dataset.n); };
+$('modes').onclick = e => { const m = e.target.dataset.m; if (!m || m === mode) return; if (m === 'nation') { if (!D.nid) pickNation('jp'); else setMode(m); } else if (m === 'preset') { if (D.folds) { push(); step = 0; setDesign({ ...Aero.PRESETS.glider }); } setMode(m); } else { const d = store.get('draft', null); toCustom(d && okDesign(d) && d.folds ? d : null); } };
+/* 把任何設計轉成摺線清單：現成機型依參數展開成同樣的摺線 */
+function asFolds(d) {
+  if (d.folds) return d.folds.map(cleanFold); const F = []; let top = d.L, th = 45;
+  const hz = v => ({ a: [-100, v], b: [100, v], m: [0, v + 1], s: 1 });
+  for (let i = 0; i < d.roll; i++) { top -= d.rollD; F.push(hz(top)); }
+  for (let i = 0; i < d.corners; i++, th /= 2) { const r = th * RAD, b = d.nose; F.push({ a: [b, top], b: [b + 100 * Math.sin(r), top - 100 * Math.cos(r)], m: [b + 100, top], s: 1 }); }
+  if (d.tip > 0) F.push(hz(top - d.tip)); return F;
+}
+function toCustom(d) { push(); const { nid, name, roll, rollD, corners, nose, tip, ...r } = D; step = 0; setDesign(d ? { ...d } : { ...r, W: 210, L: 297, folds: [], body: 20, winglet: 10, elev: 3, gamma: 10, twist: 0, clip: 0 }); setMode('custom'); }
+$('to-custom').onclick = () => { const F = asFolds(D), { nid, name, roll, rollD, corners, nose, tip, ...r } = D; push(); step = 0; setDesign({ ...r, folds: F }); setMode('custom'); };
+
+// ---------- 摺線編輯器 ----------
+let E = { folds: [], a: null, b: null, side: 1 }, edDrag = null;
+const edBase = () => ({ ...D, folds: E.folds });
+const layersNow = () => E.folds.reduce((L, f, i) => Aero.applyFold(L, f, i), Aero.sheet(D));
+function openEditor() { E = { folds: (D.folds || []).map(cleanFold), a: null, b: null, side: 1 }; $('paper').value = `${D.W}x${D.L}`; drawEd(); savedList(); }
+function curFold() { // 目前的摺線；翻過去的一側預設取面積較小的那邊
+  if (!E.a || !E.b || Math.hypot(E.a[0] - E.b[0], E.a[1] - E.b[1]) < 3) return null;
+  const dx = E.b[0] - E.a[0], dy = E.b[1] - E.a[1], n = Math.hypot(dx, dy), N = [-dy / n, dx / n], only = $('e-only').checked && E.folds.length ? E.folds.length - 1 : undefined; let A1 = 0, A2 = 0;
+  for (const l of layersNow()) { if (only !== undefined && l.mv !== only) continue; A1 += Aero.area(Aero.clip(l.p, E.a[0], E.a[1], -N[0], -N[1])) || 0; A2 += Aero.area(Aero.clip(l.p, E.a[0], E.a[1], N[0], N[1])) || 0; }
+  if (Math.min(A1, A2) < 20) return null; const g = (A1 <= A2 ? 1 : -1) * E.side * 40;
+  return { a: E.a, b: E.b, m: [E.a[0] + N[0] * g, E.a[1] + N[1] * g], ...($('e-sym').checked ? { s: 1 } : {}), ...($('e-back').checked ? { k: 1 } : {}), ...(only !== undefined ? { on: only } : {}) };
+}
+function drawEd() {
+  const H = D.L, W = D.W, L = layersNow(), f = curFold(), y = v => H - v; $('ed').setAttribute('viewBox', `${-W / 2 - 22} -22 ${W + 44} ${H + 44}`); let s = polys(L, H, f ? f.on : undefined) + `<line x1="0" x2="0" y1="-14" y2="${H + 14}" style="stroke:#4d6a7e;stroke-width:.8;stroke-dasharray:2 4"/>`;
+  if (f) {
+    const sides = [f]; if (f.s && Math.abs(f.a[1] - f.b[1]) > 1e-6) sides.push({ a: [-f.a[0], f.a[1]], b: [-f.b[0], f.b[1]], m: [-f.m[0], f.m[1]] });
+    for (const g of sides) { let nx = g.a[1] - g.b[1], ny = g.b[0] - g.a[0]; const n = Math.hypot(nx, ny); nx /= n; ny /= n; if ((g.m[0] - g.a[0]) * nx + (g.m[1] - g.a[1]) * ny < 0) { nx = -nx; ny = -ny; } for (const l of L) { if (f.on >= 0 && l.mv !== f.on) continue; const p = Aero.clip(l.p, g.a[0], g.a[1], -nx, -ny); if (p.length > 2) s += `<polygon points="${p.map(q => q[0].toFixed(1) + ',' + y(q[1]).toFixed(1)).join(' ')}" style="fill:#d63a24;fill-opacity:.22"/>`; } }
+    s += Aero.foldLines(f).map(l => `<line x1="${l[0]}" y1="${y(l[1])}" x2="${l[2]}" y2="${y(l[3])}" style="stroke:#d63a24;stroke-width:1.8;stroke-dasharray:7 5"/>`).join('');
+  }
+  for (const p of [E.a, E.b]) if (p) s += `<circle cx="${p[0]}" cy="${y(p[1])}" r="7" style="fill:#d63a24;fill-opacity:.35;stroke:#d63a24;stroke-width:2"/>`;
+  $('ed').innerHTML = s; $('e-do').disabled = !f; $('e-side').disabled = !f; $('e-undo').disabled = !E.folds.length; $('e-only').disabled = !E.folds.length;
+  for (const [i, p, k] of [['ax', E.a, 0], ['ay', E.a, 1], ['bx', E.b, 0], ['by', E.b, 1]]) if (document.activeElement !== $(i)) $(i).value = p ? Math.round(p[k] * 10) / 10 : '';
+}
+function edPt(e) { // 螢幕座標 → 紙面 mm，吸附到頂點、中線或 1 mm
+  const m = $('ed').getScreenCTM(), x = (e.clientX - m.e) / m.a, yy = D.L - (e.clientY - m.f) / m.d, r = 11 / m.a; let best = null, bd = r;
+  for (const l of layersNow()) for (const q of l.p) for (const c of [q, [0, q[1]]]) { const d = Math.hypot(c[0] - x, c[1] - yy); if (d < bd) { bd = d; best = c; } }
+  if (best) return best.slice(); return [Math.abs(x) < r / 2 ? 0 : clamp(Math.round(x), -D.W, D.W), clamp(Math.round(yy), -60, D.L + 60)];
+}
+$('ed').onpointerdown = e => { e.preventDefault(); $('ed').setPointerCapture(e.pointerId); const m = $('ed').getScreenCTM(), hit = p => p && Math.hypot((p[0]) * m.a + m.e - e.clientX, (D.L - p[1]) * m.d + m.f - e.clientY) < 24; if (hit(E.a)) edDrag = 'a'; else if (hit(E.b)) edDrag = 'b'; else { E.a = edPt(e); E.b = null; E.side = 1; edDrag = 'b'; } drawEd(); };
+$('ed').onpointermove = e => { if (!edDrag) return; E[edDrag] = edPt(e); drawEd(); };
+$('ed').onpointerup = $('ed').onpointercancel = () => { edDrag = null; if (E.a && !E.b) E.a = null; drawEd(); };
+for (const [i, p, k] of [['ax', 'a', 0], ['ay', 'a', 1], ['bx', 'b', 0], ['by', 'b', 1]]) $(i).oninput = () => { const v = +$(i).value; if ($(i).value === '' || !Number.isFinite(v) || Math.abs(v) > 500) return; E[p] = (E[p] || [0, 0]).slice(); E[p][k] = v; drawEd(); };
+for (const i of ['e-sym', 'e-back', 'e-only']) $(i).onchange = drawEd;
+$('e-side').onclick = () => { E.side *= -1; drawEd(); };
+$('q-corner').onclick = () => { // 最外側的斜邊（或上緣）對齊中線：取一半角度
+  const L = layersNow(), T = Aero.topOf(L); let th = 0; for (const l of L) for (const q of l.p) if (Math.abs(q[0]) > 0.5) th = Math.max(th, Math.atan2(Math.abs(q[0]), T - q[1])); th /= 2; if (th < 0.05) return;
+  $('e-sym').checked = true; $('e-only').checked = false; E.a = [0, T]; E.b = [Math.sin(th) * 90, T - Math.cos(th) * 90]; E.side = 1; drawEd();
+};
+$('q-top').onclick = () => { const v = Aero.topOf(layersNow()) - clamp(+$('q-mm').value || 20, 3, 200); $('e-only').checked = false; E.a = [-60, v]; E.b = [60, v]; E.side = 1; drawEd(); };
+function commit(F) { E.folds = F; E.a = E.b = null; E.side = 1; $('e-only').checked = false; push(); const { nid, name, ...d } = D, nd = { ...d, folds: F }; const ok = setDesign(nd); $('ed-err').textContent = ok ? '' : '這個形狀還不能飛，可以繼續摺。機翼太窄時，請把下方的機身高度或小翼調小。'; $('folderr').textContent = ''; $('e-fly').disabled = !ok; if (ok) { step = Math.max(0, F.length); drawStep(); store.set('draft', cleanD(D)); } drawEd(); }
+$('e-do').onclick = () => { const f = curFold(); if (!f) return; if (E.folds.length >= 20) { $('ed-err').textContent = '最多 20 摺。'; return; } commit([...E.folds, f]); };
+$('e-undo').onclick = () => commit(E.folds.slice(0, -1)); $('e-clear').onclick = () => commit([]);
+$('e-fly').onclick = () => { show('fly'); fly(); };
+$('paper').onchange = e => { const [W, H] = e.target.value.split('x').map(Number); push(); setDesign({ ...D, W, L: H, folds: [] }); openEditor(); };
+function savedList() { const S = store.get('saved', []).filter(x => x && okDesign(x.d)); $('saved').replaceChildren(...S.flatMap((x, i) => { const b = document.createElement('button'), r = document.createElement('button'); b.textContent = x.n; b.onclick = () => { push(); step = 0; setDesign({ ...x.d }); setMode('custom'); }; r.textContent = '刪除'; r.setAttribute('aria-label', '刪除 ' + x.n); r.onclick = () => { S.splice(i, 1); store.set('saved', S); savedList(); }; return [b, r]; })); }
+$('e-save').onclick = () => { if (E.folds.length !== (D.folds || []).length) { $('ed-err').textContent = '目前的形狀還不能飛，先完成再儲存。'; return; } const S = store.get('saved', []), n = $('e-name').value.trim() || `設計 ${S.length + 1}`, k = S.findIndex(x => x.n === n), it = { n, d: cleanD(D) }; if (k >= 0) S[k] = it; else if (S.length >= 20) { $('ed-err').textContent = '最多儲存 20 個設計，請先刪除一個。'; return; } else S.push(it); store.set('saved', S); $('e-name').value = ''; savedList(); };
 
 // ---------- AR ----------
 let role = 'obs', camLive = false, yaw0 = 0, stream = null;
@@ -220,7 +338,7 @@ function align() { look = { yaw: 0, pitch: 0 }; if (ori && has3) { const d = new
 function arPose(c) { const Y = new THREE.Vector3(0, 1, 0); if (ori) c.quaternion.setFromAxisAngle(Y, yaw0 + look.yaw).multiply(devQ()); else c.quaternion.setFromEuler(new THREE.Euler(look.pitch, want() + look.yaw, 0, 'YXZ')); }
 async function startAR(r) {
   if (!ren) return; role = r; arOn = true; $('arx').hidden = false; $('cams').hidden = true; $('armsg').textContent = '開啟相機中…';
-  const mp = askMotion();
+  const mp = enableMotion(); // 要在點擊的同一刻要求授權
   try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }); if (!arOn) { stream.getTracks().forEach(t => t.stop()); return; } const v = $('cam'); v.srcObject = stream; v.hidden = false; await v.play(); camLive = true; } catch (e) { camLive = false; }
   const ok = await mp; await new Promise(r => setTimeout(r, 200)); align();
   $('armsg').textContent = (camLive ? '相機已開啟。' : '這裡開不了相機，改用虛擬場地。請用手機的 Safari 或 Chrome 開啟本頁。') + (ok && ori ? '把鏡頭對準飛行路徑，按「對準飛行方向」。' : '讀不到陀螺儀，請用手指拖曳畫面轉視角。');
@@ -238,22 +356,22 @@ async function connect() {
   room.onPeers(c => { const n = c.peers.filter(p => !p.sameTab && p.kind === 'viewer').length; roomMsg(n ? `已連線：另有 ${n} 支裝置在場。` : '已就緒，等待第二支手機開啟本頁。'); }, lost);
   room.on('launch', m => { if (!m.sameTab && m.data) replay(m.data, '來自另一支手機'); }, () => { });
 }
-const pickL = l => ({ v: l.v, el: l.el, bank: l.bank, h: l.h, wind: l.wind });
-function sendLaunch(l) { if (room) { const { name, ...d } = D; room.emit('launch', { d, l: pickL(l) }).catch(e => { if (e && e.code === 'not_permitted') roomMsg('你可以看到對方出手，但目前權限不能送出。請頁面擁有者把你的權限改成「協作者」。'); }); } }
+const okW = w => Array.isArray(w) && w.length === 3 && w.every(x => Number.isFinite(x) && Math.abs(x) <= 12);
+const pickL = l => ({ v: +l.v, el: +l.el, bank: +l.bank, h: +l.h, wind: +l.wind, ...(okW(l.w) ? { w: l.w.map(Number) } : {}) });
+function sendLaunch(l) { if (room) { room.emit('launch', { d: cleanD(D), l: pickL(l) }).catch(e => { if (e && e.code === 'not_permitted') roomMsg('你可以看到對方出手，但目前權限不能送出。請頁面擁有者把你的權限改成「協作者」。'); }); } }
 // 外來的設計與出手條件一律當成不可信資料：只收已知欄位且在範圍內的數字
 function replay(x, note) {
   const { d, l } = x || {}; if (!okDesign(d) || !l || !okNum(l, FLY)) return false;
-  const pick = (o, k) => Object.fromEntries(k.filter(n => o[n] !== undefined).map(n => [n, +o[n]]));
-  const nd = pick(d, DK), nl = pick(l, FLY.map(n => n[0]));
-  try { if (nd.L - nd.roll * nd.rollD - nd.tip < 70) return false; Aero.build(nd); } catch (e) { return false; }
+  const nd = cleanD(d), nl = pickL(l);
+  try { if (!nd.folds && nd.L - nd.roll * nd.rollD - nd.tip < 70) return false; Aero.build(nd); } catch (e) { return false; }
   push(); fly({ d: nd, l: nl }); flying.note = note; return true;
 }
 // ---------- 飛行碼：不需要連線的備援 ----------
-const DK = ['W', 'L', 'gsm', 'cdScale', 'elevBias', ...FOLD.map(x => x[0])];
-const enc = (d, l) => 'AP1-' + btoa([...DK.map(k => d[k] ?? ''), ...FLY.map(k => l[k[0]])].join(',')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64 = s => btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), unb = s => atob(s.replace(/-/g, '+').replace(/_/g, '/'));
+const enc = (d, l) => { const c = cleanD(d); if (c.folds) c.folds = c.folds.map(f => [...f.a, ...f.b, ...f.m].map(x => Math.round(x * 10) / 10).concat(f.s || 0, f.k || 0, f.on ?? -1)); return 'AP2-' + b64(JSON.stringify([c, pickL(l)])); };
 function dec(s) {
-  const m = /AP1-([\w-]{10,400})/.exec(s); if (!m) return null;
-  try { const v = atob(m[1].replace(/-/g, '+').replace(/_/g, '/')).split(','); if (v.length !== DK.length + FLY.length) return null; const n = v.map(x => x === '' ? undefined : Number(x)), d = {}, l = {}; DK.forEach((k, i) => { if (n[i] !== undefined) d[k] = n[i]; }); FLY.forEach((k, i) => { l[k[0]] = n[DK.length + i]; }); return { d, l }; } catch (e) { return null; }
+  const m = /AP2-([\w-]{10,6000})/.exec(s); if (!m) return null;
+  try { const [d, l] = JSON.parse(unb(m[1])); if (d.folds) d.folds = d.folds.map(f => ({ a: [f[0], f[1]], b: [f[2], f[3]], m: [f[4], f[5]], ...(f[6] ? { s: 1 } : {}), ...(f[7] ? { k: 1 } : {}), ...(f[8] >= 0 ? { on: f[8] } : {}) })); return { d, l }; } catch (e) { return null; }
 }
 const codeMsg = t => { $('codemsg').textContent = t; };
 $('code-copy').onclick = async () => { const s = enc(D, R ? R.l : L); $('code').value = s; try { await navigator.clipboard.writeText(s); codeMsg('已複製，貼到訊息傳給對方。'); } catch (e) { $('code').select(); codeMsg('無法自動複製，請長按上方文字複製。'); } };
@@ -308,7 +426,7 @@ function drawCmp() {
 }
 
 // ---------- 啟動 ----------
-if (has3) init3(); syncS(FLY, L); syncS(ARC, AR); setDesign(D); goals(); show('fold'); if (!ren) hud('這個裝置無法顯示 3D，其他功能仍可使用');
+if (has3) init3(); syncS(FLY, L); syncS(ARC, AR); if (!setDesign(D)) setDesign({ ...Aero.PRESETS.glider }); setMode(modeOf(D)); goals(); show('fold'); if (!ren) hud('這個裝置無法顯示 3D，其他功能仍可使用');
 new ResizeObserver(() => { if (tab === 'ana') drawAna(); if (tab === 'cmp') drawCmp(); }).observe($('main'));
 requestAnimationFrame(frame); connect();
 }

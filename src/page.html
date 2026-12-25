@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Aero Paper</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@700&family=Noto+Sans+TC:wght@400;700&display=swap">
+<style>
+:root{color-scheme:light dark;--sky:light-dark(#7cc0ea,#123a5c);--sky2:light-dark(#d9eefa,#2b6a94);--bg:light-dark(#fffefb,#0d2234);--ink:light-dark(#10324b,#eaf4fb);--mute:light-dark(#4d6a7e,#a3bfd2);--line:light-dark(#d5e2ea,#274a64);--soft:light-dark(#eaf4fb,#17374f);--red:light-dark(#d63a24,#ff7a62);--btn:#d63a24}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;overflow:hidden}
+#app{height:100%;display:grid;grid-template-rows:minmax(0,43fr) auto minmax(0,57fr);grid-template-columns:minmax(0,1fr)}
+button,select,input{font:inherit;color:inherit}
+button{min-height:44px;padding:6px 14px;border:1px solid var(--line);border-radius:8px;background:var(--bg);cursor:pointer;touch-action:manipulation}
+button[aria-pressed=true],nav button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.go{background:var(--btn);border-color:var(--btn);color:#fff;font-weight:700}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+<style>
+#view{position:relative;overflow:hidden;background:linear-gradient(var(--sky),var(--sky2) 72%);touch-action:none}
+#view video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block}
+#top{position:absolute;inset:0 0 auto;display:flex;align-items:center;gap:8px;padding:8px 16px;pointer-events:none}
+#top>*{pointer-events:auto}
+h1{font:700 27px/1.05 "LXGW WenKai TC","Noto Sans TC",serif;margin:0;flex:1}
+#hud{position:absolute;left:16px;top:54px;font-weight:700;font-variant-numeric:tabular-nums;background:var(--bg);border-radius:8px;padding:4px 10px;font-size:14px;max-width:calc(100% - 32px)}
+#cams{position:absolute;right:12px;bottom:8px;display:flex;gap:6px}
+#cams button,#top button{font-size:14px;padding:4px 10px}
+nav{display:flex;overflow-x:auto;border-block:1px solid var(--line);background:var(--bg)}
+nav button{flex:1 0 auto;border:0;border-radius:0;padding:6px 10px}
+</style>
+<section id="view" aria-label="3D 場景">
+  <video id="cam" playsinline muted hidden></video>
+  <canvas id="gl"></canvas>
+  <div id="top"><h1>Aero Paper</h1><button id="arx" hidden>離開 AR</button></div>
+  <div id="hud" role="status">載入 3D 場景中…</div>
+  <div id="cams"><button id="c-look" aria-pressed="true">看機</button><button id="c-chase" aria-pressed="false">追尾</button><button id="c-side" aria-pressed="false">側面</button></div>
+</section>
+<nav role="tablist" id="tabs"></nav>
+<style>
+main{overflow-y:auto;padding:14px 16px 28px;overscroll-behavior:contain}
+main h2{font:700 21px/1.2 "LXGW WenKai TC","Noto Sans TC",serif;margin:22px 0 8px}main section>h2:first-child{margin-top:0}
+p{margin:6px 0;max-width:68ch}small,.sm{font-size:14px;color:var(--mute)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.ctl{display:grid;grid-template-columns:7.2em minmax(0,1fr) 5em;align-items:center;gap:8px;min-height:44px}
+.ctl output{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:32px;accent-color:var(--red);margin:0}
+input[type=number],select{height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 8px;font-size:16px}
+input[type=number]{width:5.5em}
+#stepbox{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:center;background:var(--soft);margin:0 -16px;padding:12px 16px}
+#stepbox svg{width:100%;height:190px}
+.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(98px,1fr));gap:10px 14px;margin:10px 0}
+.nums b{display:block;font-size:23px;line-height:1.15;font-variant-numeric:tabular-nums}.nums span{font-size:14px;color:var(--mute)}
+#advice{margin:10px 0;padding-left:1.2em}#advice li{margin:6px 0}
+.chart{width:100%;height:230px;display:block}.chart text{font-size:13px;fill:var(--ink)}
+#vid{width:100%;background:var(--soft);display:block;touch-action:manipulation}
+#code{width:100%;font:16px/1.4 ui-monospace,monospace;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;resize:vertical}
+#ed{width:100%;height:min(62vh,430px);background:var(--soft);touch-action:none;display:block;border-radius:8px}
+.seg button{flex:1}.four label{flex:1 1 70px}.four input{width:100%}.chk{display:flex;align-items:center;gap:8px;min-height:44px}.chk input{width:22px;height:22px;accent-color:var(--red)}
+input[type=text]{height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 10px;font-size:16px;width:9em}
+.help{background:var(--soft);border-radius:8px;padding:10px 14px}.help p{margin:4px 0}a{color:inherit}
+details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;cursor:pointer}pre{font:13px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);padding:10px;border-radius:8px;margin:0 0 8px}
+#swing{width:100%;min-height:76px;font-size:18px;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none}
+.err{color:var(--red);font-weight:700}
+@media(min-width:860px){#app{grid-template-columns:minmax(0,1.5fr) minmax(360px,1fr);grid-template-rows:auto minmax(0,1fr)}#view{grid-row:1/3}#app nav{grid-column:2;grid-row:1}main{grid-column:2;grid-row:2}}
+</style>
+<main id="main">
+<section id="p-fold">
+  <div class="row seg" id="modes" role="group" aria-label="設計模式"><button data-m="preset">現成機型</button><button data-m="nation">各國摺法</button><button data-m="custom">自訂設計</button></div>
+  <div class="row" id="presets"></div>
+  <div id="nationbox" hidden><div class="row" id="nations"></div><p id="natinfo"></p></div>
+  <div id="editor" hidden>
+    <p id="ed-help">在紙上拖一條線當摺線，紅色區域會翻過去。拖端點可以微調。</p>
+    <svg id="ed" role="application" aria-label="摺線編輯區，在紙上拖曳畫出摺線"></svg>
+    <div class="row"><button id="q-corner">上角對中線</button><button id="q-top">上緣下摺</button><label><input type="number" id="q-mm" value="20" min="3" max="200" step="1" aria-label="下摺距離"> mm</label></div>
+    <div class="row four"><label>起點 x<input type="number" id="ax" step="1"></label><label>y<input type="number" id="ay" step="1"></label><label>終點 x<input type="number" id="bx" step="1"></label><label>y<input type="number" id="by" step="1"></label></div>
+    <div class="row"><label class="chk"><input type="checkbox" id="e-sym" checked> 左右對稱</label><label class="chk"><input type="checkbox" id="e-back"> 往背面摺</label><label class="chk"><input type="checkbox" id="e-only"> 只摺上一步翻過來的紙</label></div>
+    <div class="row"><button class="go" id="e-do">摺下去</button><button id="e-side">翻另一側</button><button id="e-undo">退回一摺</button><button id="e-clear">重新開始</button></div>
+    <p class="err" id="ed-err" role="alert"></p>
+    <div class="row"><button class="go" id="e-fly">飛飛看</button><label>名稱 <input type="text" id="e-name" maxlength="20" placeholder="我的設計"></label><button id="e-save">儲存</button></div>
+    <div class="row" id="saved"></div>
+  </div>
+  <div id="stepbox"><svg id="stepsvg" role="img" aria-label="摺紙步驟圖"></svg><div><b id="stepno"></b><p id="steptx"></p><div class="row"><button id="s-prev">上一步</button><button id="s-next">下一步</button></div></div></div>
+  <p class="err" id="folderr" role="alert"></p>
+  <div id="ctl-fold"></div>
+  <div id="ctl-wing"></div>
+  <div class="row"><button id="undo">復原</button><button id="orient">紙張轉向</button><button id="to-custom">以這款為底自訂</button><label>紙重 <select id="gsm"><option value="60">60 g/m²</option><option value="70">70 g/m²</option><option value="80">80 g/m²</option><option value="100">100 g/m²</option><option value="120">120 g/m²</option></select></label><label id="paperlab">紙張 <select id="paper"><option value="210x297">A4 直</option><option value="297x210">A4 橫</option><option value="216x279">Letter 直</option><option value="148x210">A5 直</option><option value="150x150">15 cm 方形</option><option value="200x200">20 cm 方形</option></select></label></div>
+</section>
+<section id="p-fly" hidden>
+  <h2>出手</h2>
+  <div class="row"><button class="go" id="launch">用下列條件出手</button><button id="opt-d">自動調到飛最遠</button><button id="opt-t">自動調到飛最久</button></div>
+  <div id="ctl-fly"></div>
+  <h2>用手機甩動出手</h2>
+  <div class="row"><button class="go" id="imu-on">啟用動作感測</button><b id="imu-st" role="status">尚未啟用</b></div>
+  <div id="imu-help" class="help" hidden></div>
+  <div class="nums" id="imu-live" hidden></div>
+  <p>手機上緣朝前，像握紙飛機一樣握緊。按住下面的按鈕，往前揮，出手瞬間放開按鈕。手機要一直握在手裡。</p>
+  <button id="swing">按住，揮出，放開</button>
+  <label class="chk"><input type="checkbox" id="imu-rate"> 把放手瞬間的手腕轉動也帶入模擬</label>
+  <p id="swingmsg" role="status"></p>
+  <svg class="chart" id="imu-chart" hidden role="img" aria-label="揮動過程的前向速度"></svg>
+  <details><summary>感測器診斷</summary><pre id="imu-diag"></pre><button id="diag-copy">複製診斷資料</button></details>
+  <h2>挑戰</h2><div id="goals"></div>
+</section>
+<section id="p-ana" hidden>
+  <h2 id="verdict"></h2>
+  <ul id="advice"></ul>
+  <div class="nums" id="nums"></div>
+  <h2>俯視：重心要在氣動中心前方</h2>
+  <svg class="chart" id="top-svg" role="img" aria-label="俯視圖與重心、氣動中心位置"></svg>
+  <h2>攻角與升力、阻力、俯仰力矩</h2>
+  <svg class="chart" id="polar" role="img" aria-label="氣動力係數曲線"></svg>
+  <p class="sm">係數來自簡化模型，尚未用風洞或飛試校正。用「比對」分頁的實拍影片可以修正阻力與配平。</p>
+</section>
+<section id="p-cmp" hidden>
+  <h2>用影片比對真實與模擬</h2>
+  <p>從側面拍，手機固定、與飛行路徑垂直，畫面裡放一個已知長度的東西（例如 1 m 捲尺）。</p>
+  <div class="row"><button class="go" id="v-pick">選影片或錄影</button><button id="v-demo">載入示範軌跡</button><input type="file" id="v-file" accept="video/*" hidden></div>
+  <div id="vbox" hidden>
+    <canvas id="vid"></canvas><p id="vmsg" role="status"></p>
+    <div class="row"><label>參考長度 <input type="number" id="reflen" value="1" min="0.1" max="20" step="0.1"> m</label><label>慢動作倍率 <select id="slow"><option>1</option><option>2</option><option>4</option><option>8</option></select></label></div>
+    <div class="row"><button id="v-back">退一格</button><button id="v-fwd">進一格</button><button id="v-undo">刪上一點</button><button id="v-reset">重新描點</button></div>
+  </div>
+  <div class="row"><label>出手高度 <input type="number" id="relh" value="1.5" min="0.3" max="3" step="0.1"> m</label><button class="go" id="fit" disabled>反推並疊圖</button></div>
+  <svg class="chart" id="cmp" role="img" aria-label="實拍與模擬的側視軌跡"></svg>
+  <p id="cmpmsg" role="status">還沒有軌跡。描至少 6 個點，或先載入示範軌跡。</p>
+  <div class="row"><button id="cal" hidden>把修正套用到這架飛機</button><button id="uncal" hidden>清除修正</button></div>
+</section>
+<section id="p-ar" hidden>
+  <h2>AR 與第二支手機</h2>
+  <p id="roomst" role="status">尚未連線。單機也能使用全部模擬功能。</p>
+  <p>一支手機建立房間，另一支輸入配對碼加入。不需要帳號，也不必同一個 Wi-Fi，但兩支都要有網路。</p>
+  <div class="row"><button class="go" id="net-host">建立房間</button><input type="text" inputmode="numeric" id="net-code" maxlength="6" placeholder="6 位數配對碼" aria-label="配對碼" autocomplete="off" style="width:9em;height:44px;font-size:16px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 10px"><button id="net-join">加入</button></div>
+  <div class="row"><button class="go" id="ar-obs">我是觀測者，開啟 AR</button><button id="ar-thr">我是投擲者，開啟 AR</button></div>
+  <div id="ctl-ar"></div>
+  <div class="row"><button id="align">對準飛行方向</button></div>
+  <p class="sm" id="armsg">觀測者站在飛行路徑側邊，鏡頭正對路徑，飛機會由左往右飛。這版用陀螺儀定向、沒有空間定位，走動時飛機會跟著偏移。</p>
+  <h2>連不上時，用飛行碼</h2>
+  <p>出手後複製飛行碼，用 LINE 等訊息傳給對方。對方貼上後會重播同一次飛行，不需要連線。</p>
+  <div class="row"><button id="code-copy">複製飛行碼</button><button id="code-play">播放貼上的飛行碼</button></div>
+  <textarea id="code" rows="3" aria-label="飛行碼" placeholder="在這裡貼上 AP2- 開頭的飛行碼" autocomplete="off" spellcheck="false"></textarea>
+  <p class="sm" id="codemsg" role="status"></p>
+</section>
+</main>
+</div>
+<!--SCRIPTS-->
+</body>
+</html>
