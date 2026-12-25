@@ -287,7 +287,7 @@ function useSwing(s) {
 // ---------- 設計模式：各國摺法與自訂 ----------
 const modeOf = d => d.nid && NATIONS.some(n => n.id === d.nid) ? 'nation' : d.folds ? 'custom' : 'preset';
 let mode = 'preset';
-function setMode(m, st) { mode = m; document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m)); $('presets').hidden = m !== 'preset'; $('nationbox').hidden = m !== 'nation'; $('editor').hidden = m !== 'custom'; $('to-custom').hidden = m === 'custom'; if (m === 'custom') openEditor(st); else wizShow(); marks(); }
+function setMode(m, st) { mode = m; document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m)); $('presets').hidden = m !== 'preset'; $('nationbox').hidden = m !== 'nation'; $('editor').hidden = m !== 'custom'; $('to-custom').hidden = m === 'custom'; if (m === 'custom') openEditor(st); else wizShow(); marks(); $('main').scrollTop = 0; }
 function marks() { document.querySelectorAll('#presets button').forEach(b => b.setAttribute('aria-pressed', !D.folds && Aero.PRESETS[b.dataset.k].name === D.name)); document.querySelectorAll('#nations button').forEach(b => b.setAttribute('aria-pressed', b.dataset.n === D.nid)); const n = NATIONS.find(x => x.id === D.nid), p = $('natinfo'); p.replaceChildren(); if (n) { const a = document.createElement('a'); a.href = n.url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = n.src; p.append(`${n.country}：${n.name}（${n.orig}）。摺法整理自 `, a, `。來源沒寫、由本工具估計或加上的部分：${n.est}。`); } }
 $('nations').innerHTML = NATIONS.map(n => `<button data-n="${n.id}">${n.country}</button>`).join('');
 function pickNation(id) { const n = NATIONS.find(x => x.id === id); push(); step = 0; setDesign({ ...n.d, folds: n.d.folds.map(f => ({ ...f })), nid: id, name: n.name }); setMode('nation'); }
@@ -497,6 +497,20 @@ function drawCmp() {
   for (let v = 0; v <= xm; v += st) s += `<text x="${x(v)}" y="${H - 8}" text-anchor="middle">${v}${v ? '' : ' m'}</text>`; for (let v = 1; v <= ym; v++) s += `<line x1="34" x2="${W - 14}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--line)"/><text x="8" y="${y(v) + 5}">${v}</text>`;
   s += `<line x1="34" x2="${W - 14}" y1="${y(0)}" y2="${y(0)}" style="stroke:var(--mute)"/>`; if (sim) s += `<polyline points="${sim.map(p => x(p[1]).toFixed(1) + ',' + y(Math.max(0, p[2])).toFixed(1)).join(' ')}" style="fill:none;stroke:light-dark(#1b6fa8,#7cc0ea);stroke-width:3"/>`;
   s += track.map(p => `<circle cx="${x(p[1]).toFixed(1)}" cy="${y(p[2]).toFixed(1)}" r="4" style="fill:var(--red)"/>`).join('') + `<text x="${W - 14}" y="15" text-anchor="end"><tspan style="fill:var(--red);font-weight:700">● 實拍點</tspan>${sim ? '<tspan dx="8" style="fill:light-dark(#1b6fa8,#7cc0ea);font-weight:700">— 模擬</tspan>' : ''}</text>`; e.innerHTML = s;
+}
+
+// ---------- 自訂模式的捲動拖曳鈕 ----------
+{
+  const m = $('main'), g = $('grab'), th = $('thumb'), PAD = 6; let off = null;
+  const room = () => g.clientHeight - th.offsetHeight - 2 * PAD, max = () => m.scrollHeight - m.clientHeight;
+  const place = () => { const on = $('app').classList.contains('wiz') && max() > 8; if (g.hidden === on) g.hidden = !on; if (!on) return; const p = clamp(m.scrollTop / max(), 0, 1); th.style.transform = `translateY(${PAD + p * room()}px)`; g.setAttribute('aria-valuenow', Math.round(p * 100)); };
+  const to = y => { m.scrollTop = clamp((y - g.getBoundingClientRect().top - PAD - off) / Math.max(1, room()), 0, 1) * max(); };
+  g.onpointerdown = e => { e.preventDefault(); g.focus({ preventScroll: true }); g.setPointerCapture(e.pointerId); g.classList.add('on'); const r = th.getBoundingClientRect(); off = e.clientY >= r.top && e.clientY <= r.bottom ? e.clientY - r.top : th.offsetHeight / 2; to(e.clientY); };
+  g.onpointermove = e => { if (off !== null) to(e.clientY); };
+  g.onpointerup = g.onpointercancel = () => { off = null; g.classList.remove('on'); };
+  g.onkeydown = e => { const d = { ArrowDown: 60, ArrowUp: -60, PageDown: m.clientHeight * 0.8, PageUp: -m.clientHeight * 0.8, Home: -1e6, End: 1e6 }[e.key]; if (d) { e.preventDefault(); m.scrollTop += d; } };
+  m.addEventListener('scroll', place, { passive: true }); const ro = new ResizeObserver(place); ro.observe(m); for (const s of m.children) ro.observe(s);
+  new MutationObserver(place).observe($('app'), { attributes: true, attributeFilter: ['class'] });
 }
 
 // ---------- 啟動 ----------
