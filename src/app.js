@@ -96,7 +96,7 @@ function drawAna() {
 }
 
 // ---------- 3D ----------
-let ren, scene, cam, plane, trail, shadow, world, camMode = 'look', orbit = { a: 0.75, e: 0.5, r: 0.42 }, flying = null, arOn = false, dirty = true;
+let ren, scene, cam, plane, trail, ghost, shadow, world, camMode = 'look', orbit = { a: 0.75, e: 0.5, r: 0.42 }, flying = null, arOn = false, dirty = true;
 const has3 = typeof THREE !== 'undefined';
 function sprite(txt) { const c = document.createElement('canvas'); c.width = 160; c.height = 64; const g = c.getContext('2d'); g.font = '700 44px sans-serif'; g.fillStyle = '#10324b'; g.textAlign = 'center'; g.fillText(txt, 80, 48); const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c) })); s.scale.set(0.9, 0.36, 1); return s; }
 function init3() {
@@ -112,6 +112,7 @@ function init3() {
   shadow = new THREE.Mesh(new THREE.CircleGeometry(0.1, 20), new THREE.MeshBasicMaterial({ color: 0x10324b, transparent: true, opacity: 0.3 })); shadow.rotation.x = -Math.PI / 2; scene.add(shadow);
   plane = new THREE.Group(); scene.add(plane);
   trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xd63a24 })); trail.frustumCulled = false; scene.add(trail);
+  ghost = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xd63a24, transparent: true, opacity: 0.35 })); ghost.frustumCulled = false; ghost.visible = false; scene.add(ghost);
 }
 function makePlane() {
   if (!ren) return; while (plane.children.length) { const c = plane.children.pop(); c.geometry.dispose(); }
@@ -138,12 +139,12 @@ $('gl').onpointermove = e => { if (!drag) return; const dx = e.clientX - drag[0]
 $('gl').onpointerup = $('gl').onpointercancel = () => { drag = null; };
 
 // ---------- 飛行與播放 ----------
-function stopFlight() { flying = null; R = null; if (ren) { trail.visible = false; plane.position.set(0, 1, 0); plane.quaternion.identity(); } dirty = true; }
+function stopFlight() { flying = null; R = null; pbShow(); if (ren) { trail.visible = ghost.visible = false; plane.position.set(0, 1, 0); plane.quaternion.identity(); } dirty = true; }
 function fly(remote, extra) {
-  const m = remote ? Aero.build(remote.d) : M, l = remote ? remote.l : { ...L, ...extra };
-  if (remote) { M = m; D = remote.d; Z = Aero.analyse(M); syncD(); setMode(modeOf(D), 'check'); marks(); step = 0; drawStep(); makePlane(); }
-  R = Aero.fly(M, l); R.l = l; flying = { t0: performance.now(), done: false }; if (camMode === 'look') setCam('chase');
-  if (ren) { const p = new Float32Array(R.tr.length * 3); R.tr.forEach((r, i) => p.set([r[1], r[2], r[3]], i * 3)); trail.geometry.dispose(); trail.geometry = new THREE.BufferGeometry(); trail.geometry.setAttribute('position', new THREE.BufferAttribute(p, 3)); trail.visible = true; }
+  const m = remote && !remote.same ? Aero.build(remote.d) : M, l = remote ? remote.l : { ...L, ...extra };
+  if (remote && !remote.same) { M = m; D = remote.d; Z = Aero.analyse(M); syncD(); setMode(modeOf(D), 'check'); marks(); step = 0; drawStep(); makePlane(); }
+  R = Aero.fly(M, l); R.l = l; flying = { t: 0, last: performance.now(), play: true, done: false }; pbShow(); if (camMode === 'look') setCam('chase');
+  if (ren) { const p = new Float32Array(R.tr.length * 3); R.tr.forEach((r, i) => p.set([r[1], r[2], r[3]], i * 3)); trail.geometry.dispose(); trail.geometry = new THREE.BufferGeometry(); trail.geometry.setAttribute('position', new THREE.BufferAttribute(p, 3)); trail.visible = true; ghost.geometry.dispose(); ghost.geometry = trail.geometry.clone(); ghost.visible = false; }
   if (!remote) { sendLaunch(l); if (l.wind === 0) { best.d = Math.max(best.d || 0, R.dist); best.t = Math.max(best.t || 0, R.t); if (Math.hypot(R.dist - 8, R.side) < 0.5) best.ring = true; store.set('best', best); } }
 }
 function goals() { const g = [['飛過 10 m', (best.d || 0) >= 10, `最佳 ${f1(best.d || 0)} m`], ['滯空 3 秒', (best.t || 0) >= 3, `最佳 ${f1(best.t || 0)} s`], ['落進 8 m 紅圈', !!best.ring, '圈半徑 0.5 m，無風']]; $('goals').innerHTML = g.map(x => `<p><b>${x[1] ? '已達成' : '未達成'}</b>　${x[0]} <small>${x[2]}</small></p>`).join(''); }
@@ -151,16 +152,39 @@ $('launch').onclick = () => fly();
 function auto(goal, b) { b.disabled = true; hud('計算中…'); setTimeout(() => { push(); const o = Aero.optimise(D, L, goal), a = D; setDesign({ ...o }); const ch = [['elev', '後緣', '°'], ['clip', '配重', ' g']].filter(k => a[k[0]] !== o[k[0]]).map(k => `${k[1]} ${f1(a[k[0]])} 改為 ${f1(o[k[0]])}${k[2]}`).join('，'); fly(); flying.note = ch || '目前設定已是附近最佳'; b.disabled = false; }, 30); }
 $('opt-d').onclick = e => auto('dist', e.target); $('opt-t').onclick = e => auto('time', e.target);
 
+// ---------- 軌跡播放列 ----------
+const RATES = [1, 0.5, 0.25, 2]; let rate = 0;
+function pbShow() { const on = !!(R && flying); $('pb').hidden = !on; $('view').classList.toggle('pb', on); if (!on) return; $('pb-t').max = Math.round(R.t * 100); $('pb-play').textContent = flying.play ? '暫停' : flying.t >= R.t ? '重播' : '繼續'; }
+$('pb-play').onclick = () => { if (!flying) return; if (flying.play) flying.play = false; else { if (flying.t >= R.t) { flying.t = 0; if (camMode === 'look' && !arOn) setCam('chase'); } flying.play = true; flying.last = performance.now(); } pbShow(); };
+$('pb-t').oninput = e => { if (!flying) return; if (camMode === 'look' && !arOn) setCam('chase'); flying.play = false; flying.t = Math.min(R.t, +e.target.value / 100); flying.seek = true; pbShow(); };
+$('pb-rate').onclick = () => { rate = (rate + 1) % RATES.length; $('pb-rate').textContent = ['1×', '0.5×', '0.25×', '2×'][rate]; };
+
+// ---------- 甩動飛行紀錄：存設計與出手條件，重播時重算，結果相同 ----------
+const okRec = x => !!x && okDesign(x.d) && !!x.l && okNum(x.l, FLY) && Number.isFinite(x.at) && [x.dist, x.t, x.peak].every(Number.isFinite), getLog = () => { const g = store.get('log', []); return Array.isArray(g) ? g.filter(okRec) : []; };
+function addLog(peak) { const n = D.name || (D.folds ? '自訂設計' : '自訂機型'), g = getLog(); g.unshift({ at: Date.now(), n, nid: D.nid, d: cleanD(D), l: pickL(R.l), dist: R.dist, t: R.t, peak }); store.set('log', g.slice(0, 20)); drawLog(); }
+function replayLog(x) {
+  const same = JSON.stringify(cleanD(D)) === JSON.stringify(cleanD(x.d)); if (same) fly({ same: true, d: D, l: pickL(x.l) }); else { push(); fly({ d: { ...cleanD(x.d), name: x.n, ...(x.nid ? { nid: x.nid } : {}) }, l: pickL(x.l) }); }
+  flying.note = '重播紀錄'; Object.assign(L, { v: x.l.v, el: x.l.el, bank: x.l.bank, h: x.l.h, wind: x.l.wind }); syncS(FLY, L); $('main').scrollTop = 0;
+}
+function drawLog() {
+  const g = getLog(), p2 = x => String(x).padStart(2, '0'); $('logempty').hidden = g.length > 0;
+  $('log').replaceChildren(...g.map((x, i) => {
+    const li = document.createElement('li'), d = document.createElement('div'), b = document.createElement('b'), m = document.createElement('small'), go = document.createElement('button'), del = document.createElement('button'), t = new Date(x.at);
+    b.textContent = `${f1(x.dist)} m，${f1(x.t)} s`; m.textContent = `${t.getMonth() + 1}/${t.getDate()} ${p2(t.getHours())}:${p2(t.getMinutes())}　${String(x.n).slice(0, 20)}　最大 ${f1(x.peak)} m/s²，初速 ${f1(x.l.v)} m/s，仰角 ${Math.round(x.l.el)}°`; d.append(b, m);
+    go.textContent = '重播'; go.setAttribute('aria-label', `重播第 ${i + 1} 筆`); go.onclick = () => replayLog(x); del.textContent = '刪除'; del.setAttribute('aria-label', `刪除第 ${i + 1} 筆`); del.onclick = () => { store.set('log', getLog().filter(y => y.at !== x.at)); drawLog(); }; li.append(d, go, del); return li;
+  }));
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   let r = null;
   if (flying && R) {
-    const t = Math.min(R.t, (now - flying.t0) / 1000), i = Math.min(R.tr.length - 1, Math.max(0, Math.round(t * 100))); r = R.tr[i];
-    if (!flying.done) {
-      hud(`${f1(t)} s　${f1(r[1])} m　高 ${f1(Math.max(0, r[2]))} m　${f1(r[8])} m/s`);
-      if (t >= R.t) { flying.done = true; hud(`${f1(R.dist)} m，滯空 ${f1(R.t)} s${Math.abs(R.side) < 0.05 ? '' : `，偏${R.side < 0 ? '左' : '右'} ${f1(Math.abs(R.side))} m`}` + (flying.note ? '。' + flying.note : '')); goals(); }
-      dirty = true;
-      if (ren) { plane.position.set(r[1], Math.max(0.03, r[2]), r[3]); plane.quaternion.set(r[5], r[6], r[7], r[4]); trail.geometry.setDrawRange(0, i + 1); }
+    const dt = clamp((now - flying.last) / 1000, 0, 0.25); flying.last = now; if (flying.play) flying.t = Math.min(R.t, flying.t + dt * RATES[rate]);
+    if (flying.play || flying.seek) {
+      const t = flying.t, i = Math.min(R.tr.length - 1, Math.max(0, Math.round(t * 100))), end = t >= R.t; r = R.tr[i]; flying.seek = false; $('pb-t').value = Math.round(t * 100);
+      if (end) { hud(`${f1(R.dist)} m，滯空 ${f1(R.t)} s${Math.abs(R.side) < 0.05 ? '' : `，偏${R.side < 0 ? '左' : '右'} ${f1(Math.abs(R.side))} m`}` + (flying.note ? '。' + flying.note : '')); if (!flying.done) { flying.done = true; goals(); } if (ren) ghost.visible = true; if (flying.play) { flying.play = false; pbShow(); } }
+      else hud(`${f1(t)} s　${f1(r[1])} m　高 ${f1(Math.max(0, r[2]))} m　${f1(r[8])} m/s`);
+      dirty = true; if (ren) { plane.position.set(r[1], Math.max(0.03, r[2]), r[3]); plane.quaternion.set(r[5], r[6], r[7], r[4]); trail.geometry.setDrawRange(0, i + 1); }
     }
   }
   if (!ren) return;
@@ -281,7 +305,7 @@ function useSwing(s) {
   const use = $('imu-rate').checked, w = l.w.map(x => clamp(x, -12, 12)), lim = [];
   if (l.v > 14) lim.push('速度以上限 14 m/s 模擬'); if (l.v < 2) lim.push('速度以下限 2 m/s 模擬'); if (l.el > 60 || l.el < -20) lim.push(`仰角以 ${L.el}° 模擬`); if (Math.abs(l.bank) > 45) lim.push(`滾轉以 ${L.bank}° 模擬`);
   sm(`最大加速度 ${f1(l.peak)} m/s²（${f1(l.peak / 9.81)} g，第 ${f1(l.tPeak)} 秒）。當時姿態：仰角 ${Math.round(l.el)}°，滾轉 ${Math.round(l.bank)}°。換算初速 ${f1(l.v)} m/s。` + (lim.length ? lim.join('，') + '。' : ''));
-  fly(null, use ? { w } : null);
+  fly(null, use ? { w } : null); addLog(l.peak);
 }
 
 // ---------- 設計模式：各國摺法與自訂 ----------
@@ -514,7 +538,7 @@ function drawCmp() {
 }
 
 // ---------- 啟動 ----------
-if (has3) init3(); syncS(FLY, L); syncS(ARC, AR); if (!setDesign(D)) setDesign({ ...Aero.PRESETS.glider }); setMode(modeOf(D), 'check'); goals(); show('fold'); if (!ren) hud('這個裝置無法顯示 3D，其他功能仍可使用');
+if (has3) init3(); syncS(FLY, L); syncS(ARC, AR); if (!setDesign(D)) setDesign({ ...Aero.PRESETS.glider }); setMode(modeOf(D), 'check'); goals(); drawLog(); show('fold'); if (!ren) hud('這個裝置無法顯示 3D，其他功能仍可使用');
 new ResizeObserver(() => { if (tab === 'ana') drawAna(); if (tab === 'cmp') drawCmp(); }).observe($('main'));
 requestAnimationFrame(frame); connect();
 }

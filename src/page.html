@@ -32,6 +32,8 @@ button:disabled{opacity:.45;cursor:default}
 h1{font:700 27px/1.05 "LXGW WenKai TC","Noto Sans TC",serif;margin:0;flex:1}
 #hud{position:absolute;left:16px;top:54px;font-weight:700;font-variant-numeric:tabular-nums;background:var(--bg);border-radius:8px;padding:4px 10px;font-size:14px;max-width:calc(100% - 32px)}
 #cams{position:absolute;right:12px;bottom:8px;display:flex;gap:6px}
+#pb{position:absolute;left:12px;right:12px;bottom:8px;display:flex;gap:8px;align-items:center;background:var(--bg);border-radius:10px;padding:4px 6px}#pb button{font-size:14px;padding:4px 8px;flex:none}#pb-play{width:58px}#pb-rate{width:58px;font-variant-numeric:tabular-nums}#pb input{flex:1;touch-action:none}
+#view.pb #cams{bottom:68px}#app.wiz #pb{display:none}
 #cams button,#top button{font-size:14px;padding:4px 10px}
 nav{display:flex;overflow-x:auto;border-block:1px solid var(--line);background:var(--bg)}
 nav button{flex:1 0 auto;border:0;border-radius:0;padding:6px 10px}
@@ -41,6 +43,7 @@ nav button{flex:1 0 auto;border:0;border-radius:0;padding:6px 10px}
   <canvas id="gl"></canvas>
   <div id="top"><h1>Aero Paper</h1><button id="arx" hidden>離開 AR</button></div>
   <div id="hud" role="status">載入 3D 場景中…</div>
+  <div id="pb" role="group" aria-label="軌跡播放" hidden><button id="pb-play">重播</button><input type="range" id="pb-t" min="0" max="100" step="1" value="0" aria-label="播放時間"><button id="pb-rate" aria-label="播放速度">1×</button></div>
   <div id="cams"><button id="c-look" aria-pressed="true">看機</button><button id="c-chase" aria-pressed="false">追尾</button><button id="c-side" aria-pressed="false">側面</button></div>
 </section>
 <nav role="tablist" id="tabs"></nav>
@@ -71,6 +74,7 @@ input[type=number]{width:5.5em}
 input[type=text]{height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 10px;font-size:16px;width:9em}
 .help{background:var(--soft);border-radius:8px;padding:10px 14px}.help p{margin:4px 0}a{color:inherit}
 details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;cursor:pointer}pre{font:13px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);padding:10px;border-radius:8px;margin:0 0 8px}
+#log{list-style:none;padding:0;margin:0}#log li{display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:8px 0}#log div{flex:1}#log b,#log small{display:block}#log button{flex:none}
 #swing{width:100%;min-height:76px;font-size:18px;font-variant-numeric:tabular-nums}
 .err{color:var(--red);font-weight:700}
 main{grid-row:3;grid-column:1}
@@ -127,6 +131,9 @@ main{grid-row:3;grid-column:1}
   <p id="swingmsg" role="status"></p>
   <svg class="chart" id="imu-chart" hidden role="img" aria-label="5 秒內往前的加速度"></svg>
   <details><summary>感測器診斷</summary><pre id="imu-diag"></pre><button id="diag-copy">複製診斷資料</button></details>
+  <h2>甩動飛行紀錄</h2>
+  <p class="sm" id="logempty">還沒有紀錄。每次甩動出手都會自動存在這支手機，最多 20 筆。</p>
+  <ul id="log"></ul>
   <h2>挑戰</h2><div id="goals"></div>
 </section>
 <section id="p-ana" hidden>
