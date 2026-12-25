@@ -67,7 +67,7 @@ input[type=number]{width:5.5em}
 input[type=text]{height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 10px;font-size:16px;width:9em}
 .help{background:var(--soft);border-radius:8px;padding:10px 14px}.help p{margin:4px 0}a{color:inherit}
 details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;cursor:pointer}pre{font:13px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);padding:10px;border-radius:8px;margin:0 0 8px}
-#swing{width:100%;min-height:76px;font-size:18px;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none}
+#swing{width:100%;min-height:76px;font-size:18px;font-variant-numeric:tabular-nums}
 .err{color:var(--red);font-weight:700}
 @media(min-width:860px){#app{grid-template-columns:minmax(0,1.5fr) minmax(360px,1fr);grid-template-rows:auto minmax(0,1fr)}#view{grid-row:1/3}#app nav{grid-column:2;grid-row:1}main{grid-column:2;grid-row:2}}
 </style>
@@ -101,11 +101,11 @@ details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;cu
   <div class="row"><button class="go" id="imu-on">啟用動作感測</button><b id="imu-st" role="status">尚未啟用</b></div>
   <div id="imu-help" class="help" hidden></div>
   <div class="nums" id="imu-live" hidden></div>
-  <p>手機上緣朝前，像握紙飛機一樣握緊。按住下面的按鈕，往前揮，出手瞬間放開按鈕。手機要一直握在手裡。</p>
-  <button id="swing">按住，揮出，放開</button>
-  <label class="chk"><input type="checkbox" id="imu-rate"> 把放手瞬間的手腕轉動也帶入模擬</label>
+  <p>手機上緣朝前，像握紙飛機一樣握緊。點一下按鈕，聽到提示音後 5 秒內做一次射飛機的動作。程式取最大加速度那一刻的姿態，時間到就自動模擬。手機要一直握在手裡。</p>
+  <button id="swing">開始 5 秒偵測</button>
+  <label class="chk"><input type="checkbox" id="imu-rate"> 把揮出時的手腕轉動也帶入模擬</label>
   <p id="swingmsg" role="status"></p>
-  <svg class="chart" id="imu-chart" hidden role="img" aria-label="揮動過程的前向速度"></svg>
+  <svg class="chart" id="imu-chart" hidden role="img" aria-label="5 秒內往前的加速度"></svg>
   <details><summary>感測器診斷</summary><pre id="imu-diag"></pre><button id="diag-copy">複製診斷資料</button></details>
   <h2>挑戰</h2><div id="goals"></div>
 </section>
@@ -784,31 +784,53 @@ setInterval(() => {
 $('imu-on').onclick = () => { enableMotion(); };
 $('diag-copy').onclick = async () => { try { await navigator.clipboard.writeText($('imu-diag').textContent); $('diag-copy').textContent = '已複製'; } catch (e) { $('diag-copy').textContent = '請長按上方文字複製'; } };
 
-/* 揮動紀錄 → 出手條件。按下時視為靜止，分別積分前向水平與垂直速度；
-   取放開前 0.25 秒內的最高速度，仰角用速度方向，滾轉用重力方向。 */
+/* 5 秒紀錄 → 出手條件。
+   1. 找手機長軸方向（往前）的最大加速度；不用合加速度，因為揮完煞車的那一下常常更大。
+   2. 姿態（仰角、滾轉）取最大加速度那一刻。
+   3. 初速 = 從揮動前的靜止點積分到往前加速結束；找不到靜止點就從這次加速的起點積分。 */
+const WIN = 5, MINA = 6;
 function swingToLaunch(s) {
-  if (s.length < 5) return null; let vh = 0, vz = 0, at = -1, vm = 0; const tr = [[0, 0]], end = s[s.length - 1].t;
-  const comp = q => { const u = q.up, k = Math.hypot(u[0], 1e-9), y = [-u[1] * u[0], 1 - u[1] * u[1], -u[1] * u[2]], n = Math.hypot(...y) || 1; return [(q.a[0] * y[0] + q.a[1] * y[1] + q.a[2] * y[2]) / n, q.a[0] * u[0] + q.a[1] * u[1] + q.a[2] * u[2]]; };
-  let p = comp(s[0]);
-  for (let i = 1; i < s.length; i++) { const dt = clamp((s[i].t - s[i - 1].t) / 1000, 0, 0.05), c = comp(s[i]); vh += (c[0] + p[0]) / 2 * dt; vz += (c[1] + p[1]) / 2 * dt; p = c; const v = Math.hypot(vh, vz); tr.push([(s[i].t - s[0].t) / 1000, vh]); if (vh > 0 && v > vm && end - s[i].t <= 250) { vm = v; at = i; s[i].v = [vh, vz]; } }
-  if (at < 0) return null; const q = s[at];
-  return { v: vm, el: Math.atan2(q.v[1], q.v[0]) / RAD, bank: rollOf(q.up), pitch: pitchOf(q.up), w: [q.w[1], q.w[2], q.w[0]], tr, at: (q.t - s[0].t) / 1000 };
+  if (s.length < 10) return null; const t0 = s[0].t, T = s.map(q => (q.t - t0) / 1000), F = s.map(q => q.a[1]);
+  let k = -1; for (let i = 0; i < s.length; i++) if (T[i] > 0.3 && (k < 0 || F[i] > F[k])) k = i; // 前 0.3 秒是點按鈕的震動
+  if (k < 0) return null; const tr = T.map((t, i) => [t, F[i]]), base = { tr, peak: F[k], tPeak: T[k] }; if (F[k] < MINA) return base;
+  let e = k; while (e < s.length - 1 && F[e] > 0) e++;                       // 往前加速結束 = 出手
+  let b = k; while (b > 0 && F[b - 1] > 0) b--; let rest = -1, q = k;          // 這次加速的起點
+  for (let i = k; i > 0 && T[k] - T[i] < 2; i--) { if (Math.hypot(...s[i].a) < 0.8 && Math.hypot(...s[i].w) < 0.6) { if (rest < 0) q = i; rest = i; if (T[q] - T[i] >= 0.12) break; } else rest = -1; }
+  const from = rest >= 0 && T[q] - T[rest] >= 0.12 ? q : b;
+  const comp = x => { const u = x.up, y = [-u[1] * u[0], 1 - u[1] * u[1], -u[1] * u[2]], n = Math.hypot(...y) || 1; return [(x.a[0] * y[0] + x.a[1] * y[1] + x.a[2] * y[2]) / n, x.a[0] * u[0] + x.a[1] * u[1] + x.a[2] * u[2]]; };
+  let vh = 0, vz = 0, p = comp(s[from]); for (let i = from + 1; i <= e; i++) { const dt = clamp(T[i] - T[i - 1], 0, 0.05), c = comp(s[i]); vh += (c[0] + p[0]) / 2 * dt; vz += (c[1] + p[1]) / 2 * dt; p = c; }
+  return { ...base, v: Math.hypot(vh, vz), el: pitchOf(s[k].up), bank: rollOf(s[k].up), w: [s[e].w[1], s[e].w[2], s[e].w[0]], tRel: T[e] };
 }
 window.AeroTest = { swingToLaunch, onMotion, motion };
-function drawSwing(l) { const e = $('imu-chart'); e.removeAttribute('hidden'); const [, W, H] = svgSize('imu-chart'), T = l.tr[l.tr.length - 1][0] || 1, lo = Math.min(0, ...l.tr.map(p => p[1])), hi = Math.max(1, ...l.tr.map(p => p[1])), x = t => 34 + t / T * (W - 50), y = v => 26 + (hi - v) / (hi - lo) * (H - 56); e.innerHTML = `<text x="8" y="16">前向速度 m/s</text><text x="8" y="${y(hi) + 5}">${f1(hi)}</text><line x1="34" x2="${W - 16}" y1="${y(0)}" y2="${y(0)}" style="stroke:var(--mute)"/><polyline points="${l.tr.map(p => x(p[0]).toFixed(1) + ',' + y(p[1]).toFixed(1)).join(' ')}" style="fill:none;stroke:light-dark(#1b6fa8,#7cc0ea);stroke-width:3"/><line x1="${x(l.at)}" x2="${x(l.at)}" y1="24" y2="${H - 28}" style="stroke:var(--red);stroke-width:2"/><text x="${Math.min(x(l.at), W - 20)}" y="${H - 8}" text-anchor="end">出手 ${l.at.toFixed(2)} s</text>`; }
-const sw = $('swing'), sm = t => { $('swingmsg').textContent = t; }; let down = false;
-sw.oncontextmenu = e => e.preventDefault();
-sw.onpointerdown = e => { sw.setPointerCapture(e.pointerId); down = motion.ok; if (!motion.ok) return; rec = []; sm('記錄中…往前揮，出手瞬間放開按鈕。'); };
-sw.onclick = () => { if (!motion.ok && !down) { sm('先要求感測器授權，完成後再按住揮出。'); enableMotion(); } };
-sw.onpointercancel = () => { rec = null; sm('觸控被系統中斷，請再試一次。'); };
-sw.onpointerup = () => {
-  if (!rec) return; const l = swingToLaunch(rec); rec = null;
-  if (!l || l.v < 1.2) { sm('沒有測到往前揮的動作。先按住不動，再往手機上緣的方向揮。'); return; }
-  L.v = clamp(Math.round(l.v * 10) / 10, 2, 14); L.el = clamp(Math.round(l.el), -20, 60); L.bank = clamp(Math.round(l.bank), -45, 45); syncS(FLY, L); store.set('launch', L); drawSwing(l);
-  const use = $('imu-rate').checked, w = l.w.map(x => clamp(x, -12, 12));
-  sm(`測得 ${f1(l.v)} m/s，飛行仰角 ${Math.round(l.el)}°，手機仰角 ${Math.round(l.pitch)}°，滾轉 ${Math.round(l.bank)}°，手腕轉速 ${deg(Math.hypot(...l.w))}°/s。` + (l.v > 14 ? '速度超過上限，以 14 m/s 模擬。' : l.v < 2 ? '速度低於下限，以 2 m/s 模擬。' : ''));
-  fly(null, use ? { w } : null);
+function drawSwing(l) {
+  const e = $('imu-chart'); e.removeAttribute('hidden'); const [, W, H] = svgSize('imu-chart'), lo = Math.min(-5, ...l.tr.map(p => p[1])), hi = Math.max(10, ...l.tr.map(p => p[1])), x = t => 34 + t / WIN * (W - 50), y = v => 28 + (hi - v) / (hi - lo) * (H - 58), px = x(l.tPeak);
+  e.innerHTML = `<text x="8" y="16">往前加速度 m/s²</text><line x1="34" x2="${W - 16}" y1="${y(0)}" y2="${y(0)}" style="stroke:var(--mute)"/><text x="18" y="${y(0) + 5}">0</text>` + [1, 2, 3, 4, 5].map(t => `<text x="${x(t)}" y="${H - 8}" text-anchor="middle">${t}${t === 5 ? ' s' : ''}</text>`).join('') + `<polyline points="${l.tr.map(p => x(Math.min(WIN, p[0])).toFixed(1) + ',' + y(p[1]).toFixed(1)).join(' ')}" style="fill:none;stroke:light-dark(#1b6fa8,#7cc0ea);stroke-width:2.5"/><circle cx="${px}" cy="${y(l.peak)}" r="6" style="fill:var(--red)"/><text x="${px + (px > W * 0.6 ? -10 : 10)}" y="${y(l.peak) + 5}" text-anchor="${px > W * 0.6 ? 'end' : 'start'}" style="fill:var(--red);font-weight:700">最大 ${f1(l.peak)}</text>`;
+}
+const sw = $('swing'), sm = t => { $('swingmsg').textContent = t; }, SWT = '開始 5 秒偵測'; let swT = null, ac = null;
+function beep(f, d) { try { if (!ac) return; const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; g.gain.value = 0.15; o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + d); } catch (e) { } try { if (navigator.vibrate) navigator.vibrate(d * 1000); } catch (e) { } }
+function stopSwing(t) { clearInterval(swT); swT = null; rec = null; sw.textContent = SWT; sw.setAttribute('aria-pressed', false); if (t) sm(t); }
+function startSwing() {
+  rec = []; const t0 = performance.now(); sm('往手機上緣的方向揮出去，手機要握緊。時間到會自動模擬。'); sw.setAttribute('aria-pressed', true); beep(880, 0.12);
+  const tick = () => { const left = WIN - (performance.now() - t0) / 1000; if (left > 0) { sw.textContent = `偵測中，剩 ${left.toFixed(1)} 秒`; return; } const s = rec; stopSwing(); beep(520, 0.25); useSwing(s); };
+  swT = setInterval(tick, 100); tick();
+}
+sw.onclick = () => { // 授權與聲音都要在點擊當下同步啟動
+  try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); } catch (e) { }
+  if (swT) { stopSwing('已取消。'); return; }
+  if (motion.ok) { startSwing(); return; }
+  sm('正在要求感測器授權…'); enableMotion().then(ok => { if (ok && !swT) startSwing(); else if (!ok) sm('還沒收到感測資料，請看上方說明。'); });
 };
+document.addEventListener('visibilitychange', () => { if (document.hidden && swT) stopSwing('畫面被切走，偵測已取消。'); });
+function useSwing(s) {
+  const l = swingToLaunch(s); if (l) drawSwing(l);
+  if (!l) { sm('5 秒內沒有收到足夠的感測資料，請再試一次。'); return; }
+  if (!l.v || l.v < 1) { sm(`沒有測到明顯的射出動作（往前最大加速度 ${f1(l.peak)} m/s²，至少要 ${MINA}）。手機上緣朝前，再揮一次。`); return; }
+  L.v = clamp(Math.round(l.v * 10) / 10, 2, 14); L.el = clamp(Math.round(l.el), -20, 60); L.bank = clamp(Math.round(l.bank), -45, 45); syncS(FLY, L); store.set('launch', L);
+  const use = $('imu-rate').checked, w = l.w.map(x => clamp(x, -12, 12)), lim = [];
+  if (l.v > 14) lim.push('速度以上限 14 m/s 模擬'); if (l.v < 2) lim.push('速度以下限 2 m/s 模擬'); if (l.el > 60 || l.el < -20) lim.push(`仰角以 ${L.el}° 模擬`); if (Math.abs(l.bank) > 45) lim.push(`滾轉以 ${L.bank}° 模擬`);
+  sm(`最大加速度 ${f1(l.peak)} m/s²（${f1(l.peak / 9.81)} g，第 ${f1(l.tPeak)} 秒）。當時姿態：仰角 ${Math.round(l.el)}°，滾轉 ${Math.round(l.bank)}°。換算初速 ${f1(l.v)} m/s。` + (lim.length ? lim.join('，') + '。' : ''));
+  fly(null, use ? { w } : null);
+}
 
 // ---------- 設計模式：各國摺法與自訂 ----------
 const modeOf = d => d.nid && NATIONS.some(n => n.id === d.nid) ? 'nation' : d.folds ? 'custom' : 'preset';
