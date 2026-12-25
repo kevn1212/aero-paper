@@ -19,7 +19,7 @@ let AR = { dist: 5, along: 3 }, best = store.get('best', {}), undo = [], M, Z, R
 // ---------- 分頁 ----------
 const TABS = [['fold', '摺紙'], ['ana', '分析'], ['fly', '試飛'], ['cmp', '比對'], ['ar', 'AR 連線']];
 $('tabs').innerHTML = TABS.map(t => `<button role="tab" id="t-${t[0]}" aria-controls="p-${t[0]}">${t[1]}</button>`).join('');
-function show(t) { tab = t; for (const [k] of TABS) { $('p-' + k).hidden = k !== t; $('t-' + k).setAttribute('aria-selected', k === t); } $('main').scrollTop = 0; if (t === 'ana') drawAna(); if (t === 'cmp') drawCmp(); if (t === 'fold' && (!flying || flying.done)) setCam('look'); }
+function show(t) { tab = t; for (const [k] of TABS) { $('p-' + k).hidden = k !== t; $('t-' + k).setAttribute('aria-selected', k === t); } $('main').scrollTop = 0; $('app').classList.toggle('wiz', mode === 'custom' && t === 'fold' && !arOn); if (t === 'ana') drawAna(); if (t === 'cmp') drawCmp(); if (t === 'fold' && (!flying || flying.done)) setCam('look'); }
 TABS.forEach(([k]) => $('t-' + k).onclick = () => show(k));
 
 // ---------- 滑桿 ----------
@@ -29,7 +29,7 @@ function sliders(host, defs, obj, change) {
 }
 const syncS = (defs, o) => defs.forEach(d => { $('i-' + d[0]).value = o[d[0]]; $('o-' + d[0]).textContent = (Number.isInteger(d[4]) ? o[d[0]] : f1(o[d[0]])) + ' ' + d[5]; });
 sliders('ctl-fold', FOLD, () => D, p => setDesign({ ...D, ...p }));
-sliders('ctl-wing', WING, () => D, p => setDesign({ ...D, ...p }));
+sliders('ctl-wing', WING, () => D, p => { setDesign({ ...D, ...p }); if (mode === 'custom') { drawEd(); store.set('draft', cleanD(D)); } });
 const syncD = () => { $('ctl-fold').hidden = !!D.folds; if (!D.folds) syncS(FOLD, D); syncS(WING, D); $('gsm').value = D.gsm; $('uncal').hidden = !D.cdScale; };
 sliders('ctl-fly', FLY, () => L, p => { Object.assign(L, p); syncS(FLY, L); store.set('launch', L); });
 const ARC = [['dist', '離路徑距離', 2, 12, 0.5, 'm'], ['along', '離出手點', 0, 12, 0.5, 'm']];
@@ -37,8 +37,8 @@ sliders('ctl-ar', ARC, () => AR, p => { Object.assign(AR, p); syncS(ARC, AR); })
 $('presets').innerHTML = Object.entries(Aero.PRESETS).map(([k, p]) => `<button data-k="${k}">${p.name}</button>`).join('');
 $('presets').onclick = e => { const k = e.target.dataset.k; if (k) { push(); step = 0; setDesign({ ...Aero.PRESETS[k] }); setMode('preset'); } };
 const push = () => { undo.push({ ...D }); $('undo').disabled = false; };
-$('undo').disabled = true; $('undo').onclick = () => { const d = undo.pop(); if (d) { setDesign(d); setMode(modeOf(d)); } $('undo').disabled = !undo.length; };
-$('orient').onclick = () => { push(); setDesign({ ...D, W: D.L, L: D.W, ...(D.folds ? { folds: [] } : {}) }); if (D.folds) openEditor(); };
+$('undo').disabled = true; $('undo').onclick = () => { const d = undo.pop(); if (d) { setDesign(d); setMode(modeOf(d), 'check'); } $('undo').disabled = !undo.length; };
+$('orient').onclick = () => { push(); setDesign({ ...D, W: D.L, L: D.W, ...(D.folds ? { folds: [] } : {}) }); if (D.folds) openEditor('paper'); };
 $('gsm').onchange = e => { push(); setDesign({ ...D, gsm: +e.target.value }); };
 function setDesign(d) {
   try {
@@ -141,7 +141,7 @@ $('gl').onpointerup = $('gl').onpointercancel = () => { drag = null; };
 function stopFlight() { flying = null; R = null; if (ren) { trail.visible = false; plane.position.set(0, 1, 0); plane.quaternion.identity(); } dirty = true; }
 function fly(remote, extra) {
   const m = remote ? Aero.build(remote.d) : M, l = remote ? remote.l : { ...L, ...extra };
-  if (remote) { M = m; D = remote.d; Z = Aero.analyse(M); syncD(); setMode(modeOf(D)); marks(); step = 0; drawStep(); makePlane(); }
+  if (remote) { M = m; D = remote.d; Z = Aero.analyse(M); syncD(); setMode(modeOf(D), 'check'); marks(); step = 0; drawStep(); makePlane(); }
   R = Aero.fly(M, l); R.l = l; flying = { t0: performance.now(), done: false }; if (camMode === 'look') setCam('chase');
   if (ren) { const p = new Float32Array(R.tr.length * 3); R.tr.forEach((r, i) => p.set([r[1], r[2], r[3]], i * 3)); trail.geometry.dispose(); trail.geometry = new THREE.BufferGeometry(); trail.geometry.setAttribute('position', new THREE.BufferAttribute(p, 3)); trail.visible = true; }
   if (!remote) { sendLaunch(l); if (l.wind === 0) { best.d = Math.max(best.d || 0, R.dist); best.t = Math.max(best.t || 0, R.t); if (Math.hypot(R.dist - 8, R.side) < 0.5) best.ring = true; store.set('best', best); } }
@@ -287,7 +287,7 @@ function useSwing(s) {
 // ---------- 設計模式：各國摺法與自訂 ----------
 const modeOf = d => d.nid && NATIONS.some(n => n.id === d.nid) ? 'nation' : d.folds ? 'custom' : 'preset';
 let mode = 'preset';
-function setMode(m) { mode = m; document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m)); $('presets').hidden = m !== 'preset'; $('nationbox').hidden = m !== 'nation'; $('editor').hidden = m !== 'custom'; $('to-custom').hidden = m === 'custom'; $('paperlab').hidden = m !== 'custom'; $('orient').hidden = m === 'nation'; if (m === 'custom') openEditor(); marks(); }
+function setMode(m, st) { mode = m; document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m)); $('presets').hidden = m !== 'preset'; $('nationbox').hidden = m !== 'nation'; $('editor').hidden = m !== 'custom'; $('to-custom').hidden = m === 'custom'; if (m === 'custom') openEditor(st); else wizShow(); marks(); }
 function marks() { document.querySelectorAll('#presets button').forEach(b => b.setAttribute('aria-pressed', !D.folds && Aero.PRESETS[b.dataset.k].name === D.name)); document.querySelectorAll('#nations button').forEach(b => b.setAttribute('aria-pressed', b.dataset.n === D.nid)); const n = NATIONS.find(x => x.id === D.nid), p = $('natinfo'); p.replaceChildren(); if (n) { const a = document.createElement('a'); a.href = n.url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = n.src; p.append(`${n.country}：${n.name}（${n.orig}）。摺法整理自 `, a, `。來源沒寫、由本工具估計或加上的部分：${n.est}。`); } }
 $('nations').innerHTML = NATIONS.map(n => `<button data-n="${n.id}">${n.country}</button>`).join('');
 function pickNation(id) { const n = NATIONS.find(x => x.id === id); push(); step = 0; setDesign({ ...n.d, folds: n.d.folds.map(f => ({ ...f })), nid: id, name: n.name }); setMode('nation'); }
@@ -301,30 +301,77 @@ function asFolds(d) {
   for (let i = 0; i < d.corners; i++, th /= 2) { const r = th * RAD, b = d.nose; F.push({ a: [b, top], b: [b + 100 * Math.sin(r), top - 100 * Math.cos(r)], m: [b + 100, top], s: 1 }); }
   if (d.tip > 0) F.push(hz(top - d.tip)); return F;
 }
-function toCustom(d) { push(); const { nid, name, roll, rollD, corners, nose, tip, ...r } = D; step = 0; setDesign(d ? { ...d } : { ...r, W: 210, L: 297, folds: [], body: 20, winglet: 10, elev: 3, gamma: 10, twist: 0, clip: 0 }); setMode('custom'); }
-$('to-custom').onclick = () => { const F = asFolds(D), { nid, name, roll, rollD, corners, nose, tip, ...r } = D; push(); step = 0; setDesign({ ...r, folds: F }); setMode('custom'); };
+const bare = () => { const { nid, name, roll, rollD, corners, nose, tip, ...r } = D; return r; };
+function toCustom(d) { push(); step = 0; setDesign(d ? { ...d } : { ...bare(), W: 210, L: 297, folds: [], body: 20, winglet: 10, elev: 3, gamma: 10, twist: 0, clip: 0 }); setMode('custom', d ? 'fold' : 'paper'); }
+$('to-custom').onclick = () => { const d = { ...bare(), folds: asFolds(D) }; push(); step = 0; setDesign(d); setMode('custom', 'fold'); };
 
-// ---------- 摺線編輯器 ----------
-let E = { folds: [], a: null, b: null, side: 1 }, edDrag = null;
-const edBase = () => ({ ...D, folds: E.folds });
-const layersNow = () => E.folds.reduce((L, f, i) => Aero.applyFold(L, f, i), Aero.sheet(D));
-function openEditor() { E = { folds: (D.folds || []).map(cleanFold), a: null, b: null, side: 1 }; $('paper').value = `${D.W}x${D.L}`; drawEd(); savedList(); }
+// ---------- 自訂設計 SOP：選紙 → 摺紙 → 機翼 → 調整 → 檢查 ----------
+const ST = [
+  ['paper', '選紙', '選擇紙張', '選好尺寸、方向和紙重。換紙會清掉已經摺好的步驟。'],
+  ['fold', '摺紙', '', ''],
+  ['wing', '機翼', '決定機身與機翼', '紅線是機翼和小翼的摺線。機身越高越好拿，但機翼會變小；小翼讓飛機不容易轉圈。'],
+  ['trim', '調整', '調整飛行姿態', '後緣往上扳會抬頭，配重讓重心往前，上反角幫助左右回正。看上方的滑翔比變化。'],
+  ['check', '檢查', '檢查並試飛', '沒通過的項目可以直接跳回去改。下面是完整的摺紙步驟，照著摺就能做出實機。']];
+let E = { folds: [], at: 0, st: 'paper', a: null, b: null, side: 1 }, edDrag = null;
+const layersAt = n => E.folds.slice(0, n).reduce((L, f, i) => Aero.applyFold(L, f, i), Aero.sheet(D)), layersNow = () => layersAt(E.st === 'fold' ? E.at : E.folds.length);
+function openEditor(st) { E = { folds: (D.folds || []).map(cleanFold), at: (D.folds || []).length, st: st || E.st, a: null, b: null, side: 1 }; if (!E.folds.length && E.st !== 'paper') E.st = 'fold'; $('paper').value = `${D.W}x${D.L}`; savedList(); goSt(E.st); }
+function goSt(k) { E.st = k; E.a = E.b = null; E.side = 1; edDrag = null; $('ed-err').textContent = ''; if (k === 'fold') loadFold(E.folds.length); if (k === 'check') { step = 0; drawStep(); drawChecks(); } wizShow(); }
+function wizShow() { // 每一步只留下該用的控制項
+  $('app').classList.toggle('wiz', mode === 'custom' && tab === 'fold' && !arOn); const c = mode === 'custom', k = c ? E.st : '', vis = (id, v) => $(id).toggleAttribute('hidden', !v);
+  vis('stepbox', !c || k === 'check'); vis('foot', !c || k === 'paper'); vis('undo', !c); vis('orient', mode === 'preset' || k === 'paper'); vis('paperlab', c); vis('wiznav', c);
+  for (const w of WING) $('i-' + w[0]).closest('.ctl').hidden = c && !(k === 'wing' ? ['body', 'winglet'] : k === 'trim' ? ['gamma', 'elev', 'twist', 'clip'] : []).includes(w[0]);
+  if (!c) return; const n = ST.findIndex(x => x[0] === k), can = E.folds.length > 0;
+  $('wizbar').innerHTML = ST.map((x, i) => `<li><button data-s="${x[0]}" class="${i < n ? 'done' : ''}" ${i === n ? 'aria-current="step"' : ''} ${i > 1 && !can ? 'disabled' : ''}>${x[1]}</button></li>`).join('');
+  $('wt').textContent = k === 'fold' ? (E.at < E.folds.length ? `修改第 ${E.at + 1} 摺` : `第 ${E.at + 1} 摺`) : ST[n][2];
+  $('wh').textContent = k === 'fold' ? (E.at < E.folds.length ? '調整紅線後按「更新這一摺」，後面的步驟會自動重算。' : E.at ? '繼續摺，或按「下一步」去做機翼。' : '用下方按鈕選常見摺法，或直接在紙上拖一條線。紅色區域會翻過去。') : ST[n][3];
+  for (const id of ['folds', 'edpick', 'edopt']) vis(id, k === 'fold'); vis('ed', k === 'fold' || k === 'wing'); vis('checkbox', k === 'check'); vis('saved', k === 'paper' || k === 'check');
+  $('w-prev').disabled = n === 0; $('w-next').textContent = k === 'check' ? '飛飛看' : '下一步'; $('w-next').disabled = k === 'fold' && !can;
+  drawEd();
+}
+$('wizbar').onclick = e => { if (e.target.dataset.s) { goSt(e.target.dataset.s); $('main').scrollTop = 0; } };
+$('w-prev').onclick = () => { goSt(ST[Math.max(0, ST.findIndex(x => x[0] === E.st) - 1)][0]); $('main').scrollTop = 0; };
+$('w-next').onclick = () => {
+  if (E.st === 'check') { show('fly'); fly(); return; }
+  if (E.st === 'fold' && curFold()) { $('ed-err').textContent = `紅線還沒摺。按「${$('e-do').textContent}」套用，或點清單上的「＋」放棄這條線。`; return; }
+  goSt(ST[ST.findIndex(x => x[0] === E.st) + 1][0]); $('main').scrollTop = 0;
+};
+/* 載入第 i 摺來修改；i 等於總數時是新的一摺 */
+function loadFold(i) {
+  E.at = i; const f = E.folds[i]; E.a = f ? f.a.slice() : null; E.b = f ? f.b.slice() : null; E.side = 1; $('e-sym').checked = f ? !!f.s : true; $('e-back').checked = !!(f && f.k); $('e-only').checked = !!(f && f.on >= 0 && f.on === i - 1); E.on = f && f.on >= 0 && f.on !== i - 1 ? f.on : undefined; $('ed-err').textContent = '';
+  if (f) { const c = curFold(), sg = m => Math.sign((m[0] - f.a[0]) * (f.a[1] - f.b[1]) + (m[1] - f.a[1]) * (f.b[0] - f.a[0])); if (c && sg(c.m) !== sg(f.m)) E.side = -1; }
+}
+$('folds').onclick = e => { const i = e.target.dataset.i; if (i !== undefined) { loadFold(+i); wizShow(); } };
+function tip() { // 摺完每一步給的提示
+  if (!E.folds.length) return ''; const sm = Z.sm * 100; if (D.folds !== E.folds && (D.folds || []).length !== E.folds.length) return ''; if (sm < 1) return `摺到第 ${E.folds.length} 摺：重心還太後面，機頭再多摺一些。`; if (sm < 5) return `摺到第 ${E.folds.length} 摺：重心勉強夠前面，再摺一次會更穩。`; if (sm > 25) return `摺到第 ${E.folds.length} 摺：機頭已經很重，不用再加摺。`; return `摺到第 ${E.folds.length} 摺：重心位置合適，可以進下一步。`;
+}
+function drawChecks() {
+  const t = Z.trim, ok = [['重心', Z.sm >= 0.02, `靜穩定度 ${(Z.sm * 100).toFixed(0)}% 弦長`, '機頭多摺一次，或加配重', Z.sm >= -0.05 ? 'trim' : 'fold'], ['配平', !!t, t ? `滑翔比 ${f1(t.LD)}，滑翔速度 ${f1(t.V)} m/s` : '', Z.sm < 0.02 ? '先修正重心' : '後緣往上扳 2° 到 4°', 'trim'], ['航向', D.winglet >= 6 || D.gamma >= 12, `小翼 ${D.winglet} mm，上反角 ${D.gamma}°`, '加 10 mm 小翼，或把上反角加到 12°', 'wing'], ['機翼硬度', Z.flexMm / (M.span * 500) < 0.2, `平飛時翼尖上彎 ${f1(Z.flexMm)} mm`, '前緣多摺一層，或換較重的紙', 'fold'], ['左右', Math.abs(D.twist) < 0.6 && E.folds.every(f => f.s || Math.abs(f.a[1] - f.b[1]) < 1e-6), '左右對稱', '有不對稱的摺線或扭轉，會偏向一側', Math.abs(D.twist) < 0.6 ? 'fold' : 'trim']];
+  $('checks').innerHTML = ok.map(c => `<li><b class="${c[1] ? '' : 'no'}">${c[0]}</b><span>${c[1] ? '通過。' + c[2] : '要改：' + c[3]}</span>${c[1] ? '' : `<button data-s="${c[4]}">去改</button>`}</li>`).join('');
+}
+$('checks').onclick = e => { if (e.target.dataset.s) { goSt(e.target.dataset.s); $('main').scrollTop = 0; } };
+$('e-auto').onclick = e => { const b = e.target; b.disabled = true; b.textContent = '計算中…'; setTimeout(() => { push(); const o = Aero.optimise(D, { ...L, wind: 0, bank: 0 }, 'dist'), was = [D.elev, D.clip]; setDesign({ ...o }); step = 0; drawStep(); drawChecks(); b.disabled = false; b.textContent = '自動調整後緣與配重'; $('savemsg').textContent = was[0] === D.elev && was[1] === D.clip ? '目前的後緣與配重已是附近最佳。' : `後緣改為 ${f1(D.elev)}°，配重改為 ${f1(D.clip)} g。`; }, 30); };
+$('e-copy').onclick = async () => { const s = M.F.steps.map((x, i) => `${i + 1}. ${x.text}`).join('\n'); try { await navigator.clipboard.writeText(s); $('savemsg').textContent = '已複製，可以貼到訊息或列印。'; } catch (e) { $('savemsg').textContent = '這裡無法自動複製。'; } };
+
+// ---------- 摺線編輯 ----------
 function curFold() { // 目前的摺線；翻過去的一側預設取面積較小的那邊
   if (!E.a || !E.b || Math.hypot(E.a[0] - E.b[0], E.a[1] - E.b[1]) < 3) return null;
-  const dx = E.b[0] - E.a[0], dy = E.b[1] - E.a[1], n = Math.hypot(dx, dy), N = [-dy / n, dx / n], only = $('e-only').checked && E.folds.length ? E.folds.length - 1 : undefined; let A1 = 0, A2 = 0;
+  const dx = E.b[0] - E.a[0], dy = E.b[1] - E.a[1], n = Math.hypot(dx, dy), N = [-dy / n, dx / n], only = $('e-only').checked && E.at ? E.at - 1 : E.on; let A1 = 0, A2 = 0;
   for (const l of layersNow()) { if (only !== undefined && l.mv !== only) continue; A1 += Aero.area(Aero.clip(l.p, E.a[0], E.a[1], -N[0], -N[1])) || 0; A2 += Aero.area(Aero.clip(l.p, E.a[0], E.a[1], N[0], N[1])) || 0; }
   if (Math.min(A1, A2) < 20) return null; const g = (A1 <= A2 ? 1 : -1) * E.side * 40;
   return { a: E.a, b: E.b, m: [E.a[0] + N[0] * g, E.a[1] + N[1] * g], ...($('e-sym').checked ? { s: 1 } : {}), ...($('e-back').checked ? { k: 1 } : {}), ...(only !== undefined ? { on: only } : {}) };
 }
 function drawEd() {
-  const H = D.L, W = D.W, L = layersNow(), f = curFold(), y = v => H - v; $('ed').setAttribute('viewBox', `${-W / 2 - 22} -22 ${W + 44} ${H + 44}`); let s = polys(L, H, f ? f.on : undefined) + `<line x1="0" x2="0" y1="-14" y2="${H + 14}" style="stroke:#4d6a7e;stroke-width:.8;stroke-dasharray:2 4"/>`;
+  if (mode !== 'custom') return;
+  const H = D.L, W = D.W, L = layersNow(), fs = E.st === 'fold', f = fs ? curFold() : null, y = v => H - v; $('ed').setAttribute('viewBox', `${-W / 2 - 22} -22 ${W + 44} ${H + 44}`); let s = polys(L, H, f ? f.on : undefined) + `<line x1="0" x2="0" y1="-14" y2="${H + 14}" style="stroke:#4d6a7e;stroke-width:.8;stroke-dasharray:2 4"/>`;
   if (f) {
     const sides = [f]; if (f.s && Math.abs(f.a[1] - f.b[1]) > 1e-6) sides.push({ a: [-f.a[0], f.a[1]], b: [-f.b[0], f.b[1]], m: [-f.m[0], f.m[1]] });
     for (const g of sides) { let nx = g.a[1] - g.b[1], ny = g.b[0] - g.a[0]; const n = Math.hypot(nx, ny); nx /= n; ny /= n; if ((g.m[0] - g.a[0]) * nx + (g.m[1] - g.a[1]) * ny < 0) { nx = -nx; ny = -ny; } for (const l of L) { if (f.on >= 0 && l.mv !== f.on) continue; const p = Aero.clip(l.p, g.a[0], g.a[1], -nx, -ny); if (p.length > 2) s += `<polygon points="${p.map(q => q[0].toFixed(1) + ',' + y(q[1]).toFixed(1)).join(' ')}" style="fill:#d63a24;fill-opacity:.22"/>`; } }
     s += Aero.foldLines(f).map(l => `<line x1="${l[0]}" y1="${y(l[1])}" x2="${l[2]}" y2="${y(l[3])}" style="stroke:#d63a24;stroke-width:1.8;stroke-dasharray:7 5"/>`).join('');
   }
-  for (const p of [E.a, E.b]) if (p) s += `<circle cx="${p[0]}" cy="${y(p[1])}" r="7" style="fill:#d63a24;fill-opacity:.35;stroke:#d63a24;stroke-width:2"/>`;
-  $('ed').innerHTML = s; $('e-do').disabled = !f; $('e-side').disabled = !f; $('e-undo').disabled = !E.folds.length; $('e-only').disabled = !E.folds.length;
+  if (E.st === 'wing') { const S = Aero.half(L); for (const u of [D.body, ...(D.winglet > 0 ? [S - D.winglet] : [])]) for (const g of [-1, 1]) s += `<line x1="${g * u}" x2="${g * u}" y1="-10" y2="${H + 10}" style="stroke:#d63a24;stroke-width:1.8;stroke-dasharray:7 5"/>`; }
+  for (const p of fs ? [E.a, E.b] : []) if (p) s += `<circle cx="${p[0]}" cy="${y(p[1])}" r="7" style="fill:#d63a24;fill-opacity:.35;stroke:#d63a24;stroke-width:2"/>`;
+  $('ed').innerHTML = s; const old = E.at < E.folds.length; $('e-do').disabled = !f; $('e-do').textContent = old ? '更新這一摺' : '摺下去'; $('e-side').disabled = !f; $('e-del').hidden = !old; $('e-only').disabled = !E.at;
+  $('folds').innerHTML = E.folds.map((x, i) => `<button data-i="${i}" ${i === E.at ? 'aria-current="true"' : ''} aria-label="第 ${i + 1} 摺">${i + 1}</button>`).join('') + (E.folds.length < 20 ? `<button data-i="${E.folds.length}" ${old ? '' : 'aria-current="true"'} aria-label="新增一摺">＋</button>` : ''); $('ed-tip').textContent = f ? '' : tip();
   for (const [i, p, k] of [['ax', E.a, 0], ['ay', E.a, 1], ['bx', E.b, 0], ['by', E.b, 1]]) if (document.activeElement !== $(i)) $(i).value = p ? Math.round(p[k] * 10) / 10 : '';
 }
 function edPt(e) { // 螢幕座標 → 紙面 mm，吸附到頂點、中線或 1 mm
@@ -332,7 +379,7 @@ function edPt(e) { // 螢幕座標 → 紙面 mm，吸附到頂點、中線或 1
   for (const l of layersNow()) for (const q of l.p) for (const c of [q, [0, q[1]]]) { const d = Math.hypot(c[0] - x, c[1] - yy); if (d < bd) { bd = d; best = c; } }
   if (best) return best.slice(); return [Math.abs(x) < r / 2 ? 0 : clamp(Math.round(x), -D.W, D.W), clamp(Math.round(yy), -60, D.L + 60)];
 }
-$('ed').onpointerdown = e => { e.preventDefault(); $('ed').setPointerCapture(e.pointerId); const m = $('ed').getScreenCTM(), hit = p => p && Math.hypot((p[0]) * m.a + m.e - e.clientX, (D.L - p[1]) * m.d + m.f - e.clientY) < 24; if (hit(E.a)) edDrag = 'a'; else if (hit(E.b)) edDrag = 'b'; else { E.a = edPt(e); E.b = null; E.side = 1; edDrag = 'b'; } drawEd(); };
+$('ed').onpointerdown = e => { if (E.st !== 'fold') return; e.preventDefault(); $('ed-err').textContent = ''; $('ed').setPointerCapture(e.pointerId); const m = $('ed').getScreenCTM(), hit = p => p && Math.hypot((p[0]) * m.a + m.e - e.clientX, (D.L - p[1]) * m.d + m.f - e.clientY) < 24; if (hit(E.a)) edDrag = 'a'; else if (hit(E.b)) edDrag = 'b'; else { E.a = edPt(e); E.b = null; E.side = 1; edDrag = 'b'; } drawEd(); };
 $('ed').onpointermove = e => { if (!edDrag) return; E[edDrag] = edPt(e); drawEd(); };
 $('ed').onpointerup = $('ed').onpointercancel = () => { edDrag = null; if (E.a && !E.b) E.a = null; drawEd(); };
 for (const [i, p, k] of [['ax', 'a', 0], ['ay', 'a', 1], ['bx', 'b', 0], ['by', 'b', 1]]) $(i).oninput = () => { const v = +$(i).value; if ($(i).value === '' || !Number.isFinite(v) || Math.abs(v) > 500) return; E[p] = (E[p] || [0, 0]).slice(); E[p][k] = v; drawEd(); };
@@ -343,13 +390,18 @@ $('q-corner').onclick = () => { // 最外側的斜邊（或上緣）對齊中線
   $('e-sym').checked = true; $('e-only').checked = false; E.a = [0, T]; E.b = [Math.sin(th) * 90, T - Math.cos(th) * 90]; E.side = 1; drawEd();
 };
 $('q-top').onclick = () => { const v = Aero.topOf(layersNow()) - clamp(+$('q-mm').value || 20, 3, 200); $('e-only').checked = false; E.a = [-60, v]; E.b = [60, v]; E.side = 1; drawEd(); };
-function commit(F) { E.folds = F; E.a = E.b = null; E.side = 1; $('e-only').checked = false; push(); const { nid, name, ...d } = D, nd = { ...d, folds: F }; const ok = setDesign(nd); $('ed-err').textContent = ok ? '' : '這個形狀還不能飛，可以繼續摺。機翼太窄時，請把下方的機身高度或小翼調小。'; $('folderr').textContent = ''; $('e-fly').disabled = !ok; if (ok) { step = Math.max(0, F.length); drawStep(); store.set('draft', cleanD(D)); } drawEd(); }
-$('e-do').onclick = () => { const f = curFold(); if (!f) return; if (E.folds.length >= 20) { $('ed-err').textContent = '最多 20 摺。'; return; } commit([...E.folds, f]); };
-$('e-undo').onclick = () => commit(E.folds.slice(0, -1)); $('e-clear').onclick = () => commit([]);
-$('e-fly').onclick = () => { show('fly'); fly(); };
-$('paper').onchange = e => { const [W, H] = e.target.value.split('x').map(Number); push(); setDesign({ ...D, W, L: H, folds: [] }); openEditor(); };
-function savedList() { const S = store.get('saved', []).filter(x => x && okDesign(x.d)); $('saved').replaceChildren(...S.flatMap((x, i) => { const b = document.createElement('button'), r = document.createElement('button'); b.textContent = x.n; b.onclick = () => { push(); step = 0; setDesign({ ...x.d }); setMode('custom'); }; r.textContent = '刪除'; r.setAttribute('aria-label', '刪除 ' + x.n); r.onclick = () => { S.splice(i, 1); store.set('saved', S); savedList(); }; return [b, r]; })); }
-$('e-save').onclick = () => { if (E.folds.length !== (D.folds || []).length) { $('ed-err').textContent = '目前的形狀還不能飛，先完成再儲存。'; return; } const S = store.get('saved', []), n = $('e-name').value.trim() || `設計 ${S.length + 1}`, k = S.findIndex(x => x.n === n), it = { n, d: cleanD(D) }; if (k >= 0) S[k] = it; else if (S.length >= 20) { $('ed-err').textContent = '最多儲存 20 個設計，請先刪除一個。'; return; } else S.push(it); store.set('saved', S); $('e-name').value = ''; savedList(); };
+/* 套用摺線清單。形狀太窄時先試較小的機身與小翼，仍不行就不套用 */
+function commit(F) {
+  const base = { ...bare(), folds: F }; let nd = null;
+  for (const p of [{}, { winglet: 0 }, { winglet: 0, body: 12 }, { winglet: 0, body: 8 }]) { try { Aero.build({ ...base, ...p }); nd = { ...base, ...p }; break; } catch (e) { } }
+  if (!nd) { $('ed-err').textContent = '這樣摺完機翼太窄，飛不起來。請換一條摺線。'; return false; }
+  push(); setDesign(nd); E.folds = F; store.set('draft', cleanD(D)); return true;
+}
+$('e-do').onclick = () => { const f = curFold(); if (!f) return; const F = E.folds.slice(), i = E.at; F[i] = f; if (!commit(F)) return; loadFold(F.length); wizShow(); };
+$('e-del').onclick = () => { const i = E.at, F = E.folds.filter((_, k) => k !== i).map(f => { const { on, ...r } = f; return on === undefined || on === i ? r : { ...r, on: on > i ? on - 1 : on }; }); if (commit(F)) { loadFold(F.length); wizShow(); } };
+$('paper').onchange = e => { const [W, H] = e.target.value.split('x').map(Number); push(); setDesign({ ...D, W, L: H, folds: [] }); openEditor('paper'); };
+function savedList() { const S = store.get('saved', []).filter(x => x && okDesign(x.d)); $('saved').replaceChildren(...S.flatMap((x, i) => { const b = document.createElement('button'), r = document.createElement('button'); b.textContent = x.n; b.onclick = () => { push(); step = 0; setDesign({ ...x.d }); setMode('custom', 'check'); }; r.textContent = '刪除'; r.setAttribute('aria-label', '刪除 ' + x.n); r.onclick = () => { S.splice(i, 1); store.set('saved', S); savedList(); }; return [b, r]; })); }
+$('e-save').onclick = () => { const S = store.get('saved', []), n = $('e-name').value.trim() || `設計 ${S.length + 1}`, k = S.findIndex(x => x.n === n), it = { n, d: cleanD(D) }; if (k >= 0) S[k] = it; else if (S.length >= 20) { $('savemsg').textContent = '最多儲存 20 個設計，請先刪除一個。'; return; } else S.push(it); store.set('saved', S); $('e-name').value = ''; $('savemsg').textContent = `已儲存「${n}」在這支手機。`; savedList(); };
 
 // ---------- AR ----------
 let role = 'obs', camLive = false, yaw0 = 0, stream = null;
@@ -448,7 +500,7 @@ function drawCmp() {
 }
 
 // ---------- 啟動 ----------
-if (has3) init3(); syncS(FLY, L); syncS(ARC, AR); if (!setDesign(D)) setDesign({ ...Aero.PRESETS.glider }); setMode(modeOf(D)); goals(); show('fold'); if (!ren) hud('這個裝置無法顯示 3D，其他功能仍可使用');
+if (has3) init3(); syncS(FLY, L); syncS(ARC, AR); if (!setDesign(D)) setDesign({ ...Aero.PRESETS.glider }); setMode(modeOf(D), 'check'); goals(); show('fold'); if (!ren) hud('這個裝置無法顯示 3D，其他功能仍可使用');
 new ResizeObserver(() => { if (tab === 'ana') drawAna(); if (tab === 'cmp') drawCmp(); }).observe($('main'));
 requestAnimationFrame(frame); connect();
 }

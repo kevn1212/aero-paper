@@ -247,9 +247,9 @@
     const apex = Math.max(...tr.map(r => r[2]));
     return { tr, t, dist: p[0], side: p[2], apex, nmax };
   }
-  // ---------- 最佳化：只動不必重摺的項目 ----------
+  // ---------- 最佳化：只動不必重摺的項目；靜穩定度低於 3% 會扣分 ----------
   function optimise(d, L, goal, set) {
-    let best = { ...d }; const val = x => { try { const r = fly(build(x), { ...L, tmax: 15 }); return (goal === 'time' ? r.t : r.dist) - 0.5 * Math.abs(r.side); } catch (e) { return -1e9; } };
+    let best = { ...d }; const val = x => { try { const m = build(x), r = fly(m, { ...L, tmax: 15 }); return -300 * Math.max(0, 0.03 - analyse(m).sm) + (goal === 'time' ? r.t : r.dist) - 0.5 * Math.abs(r.side); } catch (e) { return -1e9; } };
     let s = val(best); const rng = { elev: [0, 20, 4], clip: [0, 2, 0.4] };
     let step = 1;
     for (let it = 0; it < 6; it++) {

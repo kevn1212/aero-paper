@@ -62,13 +62,18 @@ input[type=number]{width:5.5em}
 .chart{width:100%;height:230px;display:block}.chart text{font-size:13px;fill:var(--ink)}
 #vid{width:100%;background:var(--soft);display:block;touch-action:manipulation}
 #code{width:100%;font:16px/1.4 ui-monospace,monospace;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;resize:vertical}
-#ed{width:100%;height:min(62vh,430px);background:var(--soft);touch-action:none;display:block;border-radius:8px}
-.seg button{flex:1}.four label{flex:1 1 70px}.four input{width:100%}.chk{display:flex;align-items:center;gap:8px;min-height:44px}.chk input{width:22px;height:22px;accent-color:var(--red)}
+#ed{width:100%;height:min(46vh,360px);background:var(--soft);touch-action:none;display:block;border-radius:8px}
+.seg button{flex:1}
+#wizbar{list-style:none;display:flex;gap:4px;padding:0;margin:14px 0 12px}#wizbar li{flex:1}#wizbar button{width:100%;padding:4px 2px;font-size:14px;border:0;border-bottom:4px solid var(--line);border-radius:0}#wizbar button.done{border-color:var(--ink)}#wizbar button[aria-current]{border-color:var(--red);font-weight:700}
+#folds button{min-width:44px;padding:4px 10px}#folds button[aria-current]{border-color:var(--red);box-shadow:inset 0 0 0 1px var(--red);font-weight:700}
+#wiznav{position:sticky;bottom:-28px;display:flex;gap:8px;background:var(--bg);border-top:1px solid var(--line);margin:12px -16px -28px;padding:10px 16px 14px}#wiznav button{flex:1}
+#checks{list-style:none;padding:0;margin:0}#checks li{display:flex;gap:10px;align-items:center;border-bottom:1px solid var(--line);padding:8px 0}#checks b{flex:none;width:4.2em}#checks b.no{color:var(--red)}#checks span{flex:1}.four label{flex:1 1 70px}.four input{width:100%}.chk{display:flex;align-items:center;gap:8px;min-height:44px}.chk input{width:22px;height:22px;accent-color:var(--red)}
 input[type=text]{height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 10px;font-size:16px;width:9em}
 .help{background:var(--soft);border-radius:8px;padding:10px 14px}.help p{margin:4px 0}a{color:inherit}
 details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;cursor:pointer}pre{font:13px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);padding:10px;border-radius:8px;margin:0 0 8px}
 #swing{width:100%;min-height:76px;font-size:18px;font-variant-numeric:tabular-nums}
 .err{color:var(--red);font-weight:700}
+@media(max-width:859px){#app.wiz{grid-template-rows:minmax(0,24fr) auto minmax(0,76fr)}#app.wiz #cams{display:none}#app.wiz h1{visibility:hidden}#app.wiz #hud{top:10px}#app.wiz #wh{font-size:15px}#app.wiz #modes{margin-top:0}}
 @media(min-width:860px){#app{grid-template-columns:minmax(0,1.5fr) minmax(360px,1fr);grid-template-rows:auto minmax(0,1fr)}#view{grid-row:1/3}#app nav{grid-column:2;grid-row:1}main{grid-column:2;grid-row:2}}
 </style>
 <main id="main">
@@ -77,21 +82,30 @@ details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;cu
   <div class="row" id="presets"></div>
   <div id="nationbox" hidden><div class="row" id="nations"></div><p id="natinfo"></p></div>
   <div id="editor" hidden>
-    <p id="ed-help">在紙上拖一條線當摺線，紅色區域會翻過去。拖端點可以微調。</p>
-    <svg id="ed" role="application" aria-label="摺線編輯區，在紙上拖曳畫出摺線"></svg>
-    <div class="row"><button id="q-corner">上角對中線</button><button id="q-top">上緣下摺</button><label><input type="number" id="q-mm" value="20" min="3" max="200" step="1" aria-label="下摺距離"> mm</label></div>
-    <div class="row four"><label>起點 x<input type="number" id="ax" step="1"></label><label>y<input type="number" id="ay" step="1"></label><label>終點 x<input type="number" id="bx" step="1"></label><label>y<input type="number" id="by" step="1"></label></div>
-    <div class="row"><label class="chk"><input type="checkbox" id="e-sym" checked> 左右對稱</label><label class="chk"><input type="checkbox" id="e-back"> 往背面摺</label><label class="chk"><input type="checkbox" id="e-only"> 只摺上一步翻過來的紙</label></div>
-    <div class="row"><button class="go" id="e-do">摺下去</button><button id="e-side">翻另一側</button><button id="e-undo">退回一摺</button><button id="e-clear">重新開始</button></div>
+    <ol id="wizbar" aria-label="設計步驟"></ol>
+    <h2 id="wt"></h2><p id="wh"></p>
+    <div id="folds" class="row" role="group" aria-label="摺紙步驟清單"></div>
+    <div id="edpick" class="row"><button id="q-corner">上角對中線</button><button id="q-top">上緣下摺</button><label><input type="number" id="q-mm" value="20" min="3" max="200" step="1" aria-label="下摺距離"> mm</label></div>
+    <svg id="ed" role="application" aria-label="紙面，拖曳可以畫出摺線"></svg>
+    <div id="edopt">
+      <div class="row"><button class="go" id="e-do">摺下去</button><button id="e-side">翻另一側</button><button id="e-del">刪除這一摺</button></div>
+      <p id="ed-tip" role="status"></p>
+      <details><summary>更多選項：對稱、背面、精確座標</summary>
+        <div class="row"><label class="chk"><input type="checkbox" id="e-sym" checked> 左右對稱</label><label class="chk"><input type="checkbox" id="e-back"> 往背面摺</label><label class="chk"><input type="checkbox" id="e-only"> 只摺上一步翻過來的紙</label></div>
+        <div class="row four"><label>起點 x<input type="number" id="ax" step="1"></label><label>y<input type="number" id="ay" step="1"></label><label>終點 x<input type="number" id="bx" step="1"></label><label>y<input type="number" id="by" step="1"></label></div>
+      </details>
+    </div>
     <p class="err" id="ed-err" role="alert"></p>
-    <div class="row"><button class="go" id="e-fly">飛飛看</button><label>名稱 <input type="text" id="e-name" maxlength="20" placeholder="我的設計"></label><button id="e-save">儲存</button></div>
+    <div id="checkbox"><ul id="checks"></ul><div class="row"><button id="e-auto">自動調整後緣與配重</button><button id="e-copy">複製摺紙 SOP</button></div>
+      <div class="row"><label>名稱 <input type="text" id="e-name" maxlength="20" placeholder="我的設計"></label><button id="e-save">儲存</button></div><p class="sm" id="savemsg" role="status"></p></div>
     <div class="row" id="saved"></div>
   </div>
   <div id="stepbox"><svg id="stepsvg" role="img" aria-label="摺紙步驟圖"></svg><div><b id="stepno"></b><p id="steptx"></p><div class="row"><button id="s-prev">上一步</button><button id="s-next">下一步</button></div></div></div>
   <p class="err" id="folderr" role="alert"></p>
   <div id="ctl-fold"></div>
   <div id="ctl-wing"></div>
-  <div class="row"><button id="undo">復原</button><button id="orient">紙張轉向</button><button id="to-custom">以這款為底自訂</button><label>紙重 <select id="gsm"><option value="60">60 g/m²</option><option value="70">70 g/m²</option><option value="80">80 g/m²</option><option value="100">100 g/m²</option><option value="120">120 g/m²</option></select></label><label id="paperlab">紙張 <select id="paper"><option value="210x297">A4 直</option><option value="297x210">A4 橫</option><option value="216x279">Letter 直</option><option value="148x210">A5 直</option><option value="150x150">15 cm 方形</option><option value="200x200">20 cm 方形</option></select></label></div>
+  <div class="row" id="foot"><button id="undo">復原</button><button id="orient">紙張轉向</button><button id="to-custom">以這款為底自訂</button><label id="gsmlab">紙重 <select id="gsm"><option value="60">60 g/m²</option><option value="70">70 g/m²</option><option value="80">80 g/m²</option><option value="100">100 g/m²</option><option value="120">120 g/m²</option></select></label><label id="paperlab">紙張 <select id="paper"><option value="210x297">A4 直</option><option value="297x210">A4 橫</option><option value="216x279">Letter 直</option><option value="148x210">A5 直</option><option value="150x150">15 cm 方形</option><option value="200x200">20 cm 方形</option></select></label></div>
+  <div id="wiznav" hidden><button id="w-prev">上一步</button><button class="go" id="w-next">下一步</button></div>
 </section>
 <section id="p-fly" hidden>
   <h2>出手</h2>
