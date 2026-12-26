@@ -318,8 +318,8 @@ main{grid-row:3;grid-column:1}
   }
   function finish(d, L, top, steps) {
     const S = half(L);
-    steps.push({ text: `沿中線向後對摺，距中線 ${d.body} mm 處把機翼摺平，形成機身。`, layers: L, lines: [[d.body, 0, d.body, top], [-d.body, 0, -d.body, top]] });
-    if (d.winglet > 0) steps.push({ text: `翼尖往上摺 ${d.winglet} mm 當小翼。`, layers: L, lines: [[S - d.winglet, 0, S - d.winglet, top], [d.winglet - S, 0, d.winglet - S, top]] });
+    steps.push({ text: `沿中線向後對摺，再把左右機翼往下摺平。機翼摺線左右各距中線 ${d.body} mm，兩條相距 ${2 * d.body} mm，摺好後機身高 ${d.body} mm。`, layers: L, lines: [[d.body, 0, d.body, top], [-d.body, 0, -d.body, top]] });
+    if (d.winglet > 0) steps.push({ text: `左右翼尖各往上摺 ${d.winglet} mm 當小翼。`, layers: L, lines: [[S - d.winglet, 0, S - d.winglet, top], [d.winglet - S, 0, d.winglet - S, top]] });
     steps.push({ text: `機翼上反 ${d.gamma}°，後緣約 15% 弦長往上扳 ${d.elev}°${d.clip > 0 ? `，機頭夾上 ${d.clip} g 配重` : ''}。`, layers: L, lines: [] });
     return { layers: L, top, steps };
   }
