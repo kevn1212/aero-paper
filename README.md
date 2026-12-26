@@ -34,6 +34,10 @@
 - 俄國：«Охотник»，[Код Дурова](https://kod.ru/kak-sdelat-samolet-iz-bumagi)
 - 法國：Planeur « Bulldog »，[Archzine](https://archzine.fr/lifestyle/loisirs/idees-comment-faire-des-avions-en-papier/)
 
+## 開發者
+
+Developer: lkw
+
 ## 第三方元件
 
 three.js r128（MIT，Copyright 2010-2021 Three.js Authors）、PeerJS 1.5.4（MIT，Copyright 2015 Michelle Bu and Eric Zhang）。

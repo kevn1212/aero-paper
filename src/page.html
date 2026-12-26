@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Aero Paper</title>
+<meta name="author" content="lkw">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@700&family=Noto+Sans+TC:wght@400;700&display=swap">
 <style>
@@ -74,6 +75,7 @@ input[type=number]{width:5.5em}
 input[type=text]{height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 10px;font-size:16px;width:9em}
 .help{background:var(--soft);border-radius:8px;padding:10px 14px}.help p{margin:4px 0}a{color:inherit}
 details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;cursor:pointer}pre{font:13px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);padding:10px;border-radius:8px;margin:0 0 8px}
+#credit{margin:36px 0 0;text-align:center;font-size:13px;line-height:1.6;color:var(--mute)}#app.wiz #credit{display:none}
 #log{list-style:none;padding:0;margin:0}#log li{display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:8px 0}#log div{flex:1}#log b,#log small{display:block}#log button{flex:none}
 #swing{width:100%;min-height:76px;font-size:18px;font-variant-numeric:tabular-nums}
 .err{color:var(--red);font-weight:700}
@@ -175,6 +177,7 @@ main{grid-row:3;grid-column:1}
   <textarea id="code" rows="3" aria-label="飛行碼" placeholder="在這裡貼上 AP2- 開頭的飛行碼" autocomplete="off" spellcheck="false"></textarea>
   <p class="sm" id="codemsg" role="status"></p>
 </section>
+<footer id="credit">Aero Paper<br>Developer: lkw</footer>
 </main>
 <div id="grab" role="scrollbar" aria-controls="main" aria-orientation="vertical" aria-label="拖曳捲動設計欄位" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0" hidden><div id="thumb"><svg viewBox="0 0 20 44" aria-hidden="true"><path d="M4 12l6-6 6 6M5 20h10M5 25h10M4 32l6 6 6-6"/></svg></div></div>
 </div>
